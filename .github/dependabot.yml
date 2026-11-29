@@ -17,3 +17,12 @@ updates:
         update-types: [minor, patch]
     commit-message:
       prefix: "⬆️"
+
+  # Keeps the CI workflow's actions (checkout, setup-node) current.
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: master
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "⬆️"
