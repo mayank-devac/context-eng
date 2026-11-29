@@ -48,7 +48,7 @@
     "typecheck:test": "tsc -p tsconfig.test.json",
     "mcp": "tsx src/cli-entry.ts mcp",
     "init": "tsx src/cli-entry.ts init",
-    "inspect:search": "tsx src/inspect-cli.ts",
+    "inspect:search": "tsx src/cli/inspect-cli.ts",
     "start": "node dist/cli-entry.js mcp",
     "test": "vitest run",
     "lint": "eslint src test",
@@ -57,7 +57,8 @@
     "prepare": "node scripts/install-git-hooks.mjs",
     "sync:prompts": "node scripts/sync-prompts.mjs",
     "check:prompts": "node scripts/sync-prompts.mjs --check",
-    "validate:plugins": "node scripts/validate-plugins.mjs --cli"
+    "validate:plugins": "node scripts/validate-plugins.mjs --cli",
+    "check": "npm run typecheck && npm run typecheck:test && npm run lint && npm test && npm run check:prompts && npm run validate:plugins"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
@@ -70,6 +71,7 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.5.1",
     "eslint": "^10.10.0",
+    "fast-check": "^4.11.0",
     "tsx": "^4.23.13",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.70.0",

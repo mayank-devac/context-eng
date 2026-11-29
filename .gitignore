@@ -8,7 +8,13 @@ dist/
 *.db-shm
 .context/
 .DS_Store
-docs/
+# Personal notes stay local; everything else in docs/ is tracked.
+docs/personal/
+docs/how_it_works.md
+docs/inspect.png
+docs/mayank_plan.md
+docs/produuct_explanation.md
+docs/retrival_flow.md
 .mcp.json
 docs/plan_stages
 .codex

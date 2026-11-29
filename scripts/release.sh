@@ -76,7 +76,7 @@ PLUGIN_VERSION_FILES=(
   plugins/context-eng/package.json
   .claude-plugin/marketplace.json
 )
-VERSION_FILES=(package.json package-lock.json src/mcp.ts "${PLUGIN_VERSION_FILES[@]}")
+VERSION_FILES=(package.json package-lock.json src/mcp/server.ts "${PLUGIN_VERSION_FILES[@]}")
 
 finish_hint() {
   printf '  git push --atomic origin master v%s\n' "$VERSION"
@@ -153,8 +153,8 @@ for f in "${VERSION_FILES[@]}"; do mkdir -p "$WORK_DIR/backup/$(dirname "$f")"; 
 STAGE="bumped"
 VERSION="$(npm version "$BUMP" --no-git-tag-version | sed 's/^v//')"
 # The MCP server reports its own version; keep it in sync with package.json.
-sed -i '' -E "s/version: \"[0-9]+\.[0-9]+\.[0-9]+[^\"]*\"/version: \"$VERSION\"/" src/mcp.ts
-grep -q "version: \"$VERSION\"" src/mcp.ts || die "Could not update the version in src/mcp.ts"
+sed -i '' -E "s/version: \"[0-9]+\.[0-9]+\.[0-9]+[^\"]*\"/version: \"$VERSION\"/" src/mcp/server.ts
+grep -q "version: \"$VERSION\"" src/mcp/server.ts || die "Could not update the version in src/mcp/server.ts"
 for f in "${PLUGIN_VERSION_FILES[@]}"; do
   sed -i '' -E "s/\"version\": \"[0-9]+\.[0-9]+\.[0-9]+[^\"]*\"/\"version\": \"$VERSION\"/" "$f"
 done
