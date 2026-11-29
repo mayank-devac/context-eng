@@ -1,93 +1,77 @@
-export const TYPE_SAFE_KEY_PROMPT = "TypeSafe API key (hidden, Enter to skip): ";
-export const TYPE_SAFE_KEY_REPLACE_PROMPT = "New TypeSafe API key (hidden, Enter to keep the saved key): ";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
+import { errorMessage } from "../lib/errors.js";
 
+/** The OS keychain entry that holds the TypeSafe key. */
 export interface SecretStore {
-  get(): string | null;
-  set(secret: string): void;
+  get(signal?: AbortSignal): Promise<string | null | undefined>;
+  set(secret: string): Promise<void>;
 }
 
 export type TypeSafeKeyStatus = "present" | "saved" | "skipped";
 
-const KEYCHAIN_SERVICE = "context-eng";
-const KEYCHAIN_ACCOUNT = "typesafe-api-key";
-
-export function resolveTypeSafeApiKey(
-  env: { TYPESAFE_API_KEY?: string },
-  read: () => string | null,
-): { apiKey: string; warning?: string } {
-  if (env.TYPESAFE_API_KEY !== undefined) return { apiKey: env.TYPESAFE_API_KEY.trim() };
+export async function openOsKeychain(): Promise<SecretStore> {
   try {
-    return { apiKey: read()?.trim() ?? "" };
+    const { AsyncEntry } = await import("@napi-rs/keyring");
+    const entry = new AsyncEntry("context-eng", "typesafe-api-key");
+    return { get: (signal) => entry.getPassword(signal), set: (secret) => entry.setPassword(secret) };
   } catch (error) {
-    return {
-      apiKey: "",
-      warning: `TypeSafe keychain unreadable. Search will stay local. ${errorText(error)}`,
-    };
+    const unavailable = () => Promise.reject(new Error(`OS keychain is unavailable. ${errorMessage(error)}`));
+    return { get: unavailable, set: unavailable };
   }
 }
 
+/**
+ * TYPESAFE_API_KEY wins; an empty value means local search without touching the keychain.
+ * Otherwise the keychain is read; with `timeoutMs` a locked or prompting keychain is aborted
+ * at the deadline, so callers like the recall hook never hang on it.
+ */
 export async function loadTypeSafeApiKey(
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<{ apiKey: string; warning?: string }> {
-  if (env.TYPESAFE_API_KEY !== undefined) return { apiKey: env.TYPESAFE_API_KEY.trim() };
-  const store = await openOsKeychain();
-  return resolveTypeSafeApiKey(env, () => store.get());
-}
-
-export type KeychainReader = (signal: AbortSignal) => Promise<string | null | undefined>;
-
-async function readOsKeychain(signal: AbortSignal): Promise<string | null | undefined> {
-  const { AsyncEntry } = await import("@napi-rs/keyring");
-  return new AsyncEntry(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).getPassword(signal);
-}
-
-/** Hook-safe key load: a locked or prompting keychain falls back to local search instead of hanging. */
-export async function loadTypeSafeApiKeyWithin(
-  timeoutMs: number,
-  env: NodeJS.ProcessEnv = process.env,
-  read: KeychainReader = readOsKeychain,
+  { env = process.env, timeoutMs, store }: {
+    env?: NodeJS.ProcessEnv;
+    timeoutMs?: number | undefined;
+    store?: SecretStore;
+  } = {},
 ): Promise<{ apiKey: string; warning?: string }> {
   if (env.TYPESAFE_API_KEY !== undefined) return { apiKey: env.TYPESAFE_API_KEY.trim() };
   const controller = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error(`OS keychain did not answer within ${timeoutMs} ms.`));
-    }, timeoutMs);
+  const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+    controller.abort(new Error(`OS keychain did not answer within ${timeoutMs} ms.`));
+  }, timeoutMs);
+  const aborted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener("abort", () => reject(controller.signal.reason));
   });
+  const read = async () => (store ?? await openOsKeychain()).get(controller.signal);
   try {
-    const value = await Promise.race([read(controller.signal), timeout]);
-    return { apiKey: value?.trim() ?? "" };
+    return { apiKey: (await Promise.race([read(), aborted]))?.trim() ?? "" };
   } catch (error) {
-    return { apiKey: "", warning: `TypeSafe keychain unreadable. Search will stay local. ${errorText(error)}` };
+    return { apiKey: "", warning: `TypeSafe keychain unreadable. Search will stay local. ${errorMessage(error)}` };
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function openOsKeychain(): Promise<SecretStore> {
-  try {
-    const { Entry } = await import("@napi-rs/keyring");
-    const entry = new Entry(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
-    return {
-      get: () => entry.getPassword(),
-      set: (secret: string) => {
-        entry.setPassword(secret);
-      },
-    };
-  } catch (error) {
-    const message = `OS keychain is unavailable. ${errorText(error)}`;
-    return {
-      get() {
-        throw new Error(message);
-      },
-      set() {
-        throw new Error(message);
-      },
-    };
-  }
-}
+/** What init says and returns, for a keychain with no key yet (`fresh`) or with one (`replace`). */
+const KEY_SETUP = {
+  fresh: {
+    unchanged: "skipped",
+    nonInteractive: "No TypeSafe key saved. Run context-eng init in a terminal to store one in the OS keychain.",
+    intro: "The key is stored in the OS keychain for this login. It is not written to the project.",
+    prompt: "TypeSafe API key (hidden, Enter to skip): ",
+    empty: "Skipped. Search stays on local FTS5 until a key is saved.",
+    failed: "Could not save the TypeSafe key. Search will stay local.",
+    saved: "Saved the TypeSafe key in the OS keychain.",
+  },
+  replace: {
+    unchanged: "present",
+    nonInteractive: "TypeSafe key is already in the OS keychain.",
+    intro: "A TypeSafe key is already saved. Enter a new key to replace it, or press Enter to keep it.",
+    prompt: "New TypeSafe API key (hidden, Enter to keep the saved key): ",
+    empty: "Kept the saved TypeSafe key.",
+    failed: "Could not replace the TypeSafe key. The saved key is unchanged.",
+    saved: "Replaced the TypeSafe key in the OS keychain.",
+  },
+} as const;
 
 export async function ensureTypeSafeKey(options: {
   store: SecretStore;
@@ -95,90 +79,48 @@ export async function ensureTypeSafeKey(options: {
   prompt?: (label: string) => Promise<string>;
   log?: (line: string) => void;
 }): Promise<TypeSafeKeyStatus> {
-  const log = options.log ?? ((line: string) => console.log(line));
-  let existing: string | null;
+  const { store, prompt = promptHidden, log = (line: string) => console.log(line) } = options;
+  const done = (line: string, status: TypeSafeKeyStatus) => {
+    log(line);
+    return status;
+  };
+  let existing: string | null | undefined;
   try {
-    existing = options.store.get();
+    existing = await store.get();
   } catch (error) {
-    log(`TypeSafe keychain unavailable. Search will stay local. ${errorText(error)}`);
-    return "skipped";
+    return done(`TypeSafe keychain unavailable. Search will stay local. ${errorMessage(error)}`, "skipped");
   }
-  const replacing = existing !== null && existing.trim() !== "";
-  if (!options.interactive) {
-    log(replacing
-      ? "TypeSafe key is already in the OS keychain."
-      : "No TypeSafe key saved. Run context-eng init in a terminal to store one in the OS keychain.");
-    return replacing ? "present" : "skipped";
-  }
-  log(replacing
-    ? "A TypeSafe key is already saved. Enter a new key to replace it, or press Enter to keep it."
-    : "The key is stored in the OS keychain for this login. It is not written to the project.");
-  const prompt = options.prompt ?? ((label: string) => promptHidden(label));
-  const key = (await prompt(replacing ? TYPE_SAFE_KEY_REPLACE_PROMPT : TYPE_SAFE_KEY_PROMPT)).trim();
-  if (key === "") {
-    log(replacing
-      ? "Kept the saved TypeSafe key."
-      : "Skipped. Search stays on local FTS5 until a key is saved.");
-    return replacing ? "present" : "skipped";
-  }
+  const text = existing?.trim() ? KEY_SETUP.replace : KEY_SETUP.fresh;
+  if (!options.interactive) return done(text.nonInteractive, text.unchanged);
+  log(text.intro);
+  const key = (await prompt(text.prompt)).trim();
+  if (key === "") return done(text.empty, text.unchanged);
   try {
-    options.store.set(key);
+    await store.set(key);
   } catch (error) {
-    log(replacing
-      ? `Could not replace the TypeSafe key. The saved key is unchanged. ${errorText(error)}`
-      : `Could not save the TypeSafe key. Search will stay local. ${errorText(error)}`);
-    return replacing ? "present" : "skipped";
+    return done(`${text.failed} ${errorMessage(error)}`, text.unchanged);
   }
-  log(replacing
-    ? "Replaced the TypeSafe key in the OS keychain."
-    : "Saved the TypeSafe key in the OS keychain.");
-  return "saved";
+  return done(text.saved, "saved");
 }
 
-export function promptHidden(
+/** Reads one line from a terminal without echoing it; "" when stdin is not a terminal or closes. */
+export async function promptHidden(
   label: string,
-  io: { input?: NodeJS.ReadStream; output?: NodeJS.WriteStream } = {},
+  input: NodeJS.ReadableStream & { isTTY?: boolean } = process.stdin,
+  output: NodeJS.WritableStream = process.stdout,
 ): Promise<string> {
-  const input = io.input ?? process.stdin;
-  const output = io.output ?? process.stdout;
-  if (!input.isTTY || typeof input.setRawMode !== "function") return Promise.resolve("");
-  return new Promise((resolve, reject) => {
-    let value = "";
-    let settled = false;
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      input.setRawMode(false);
-      input.pause();
-      input.off("data", onData);
-      output.write("\n");
-      fn();
-    };
-    const onData = (chunk: Buffer | string) => {
-      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      for (const char of text) {
-        if (char === "\u0003") {
-          finish(() => reject(new Error("TypeSafe key prompt aborted")));
-          return;
-        }
-        if (char === "\r" || char === "\n") {
-          finish(() => resolve(value.trim()));
-          return;
-        }
-        if (char === "\u007f" || char === "\b") {
-          value = value.slice(0, -1);
-          continue;
-        }
-        if (char >= " ") value += char;
-      }
-    };
-    output.write(label);
-    input.setRawMode(true);
-    input.resume();
-    input.on("data", onData);
-  });
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (!input.isTTY) return "";
+  output.write(label);
+  const muted = new Writable({ write: (_chunk, _encoding, next) => next() });
+  const reader = createInterface({ input, output: muted, terminal: true, historySize: 0 });
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      reader.once("line", (line) => resolve(line.trim()));
+      reader.once("close", () => resolve(""));
+      reader.once("SIGINT", () => reject(new Error("TypeSafe key prompt aborted")));
+    });
+  } finally {
+    reader.close();
+    output.write("\n");
+  }
 }

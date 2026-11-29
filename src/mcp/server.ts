@@ -9,7 +9,7 @@ import {
   MAX_SEARCH_CATEGORIES,
 } from "../memory/categories.js";
 import { EngineError, type Engine } from "../memory/engine.js";
-import { renderMemoryContext, retrieveMemories, type MemoryContext } from "../retrieval/retrieval.js";
+import { renderMemoryContext, retrieveMemories, type RetrievalOutcome } from "../retrieval/retrieval.js";
 import {
   TypeSafeRelevanceEvaluator,
   type RelevanceEvaluator,
@@ -77,7 +77,7 @@ function handle(fn: () => unknown, retryTool?: "memory_create" | "memory_edit") 
   }
 }
 
-async function handleSearch(engine: Engine, fn: () => Promise<MemoryContext>) {
+async function handleSearch(engine: Engine, fn: () => Promise<RetrievalOutcome>) {
   try {
     const text = renderMemoryContext(await fn(), engine.projectPath);
     return { content: [{ type: "text" as const, text }] };

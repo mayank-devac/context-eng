@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { categoryFileName, layoutFor, resolveProjectPath } from "../../src/memory/paths.js";
-import { NOT_RELEVANT_MESSAGE } from "../../src/retrieval/typesafe.js";
+import { NOT_RELEVANT_MESSAGE } from "../../src/retrieval/retrieval.js";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const TSX = path.join(REPO, "node_modules", "tsx", "dist", "cli.mjs");

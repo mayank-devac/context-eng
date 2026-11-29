@@ -1,46 +1,98 @@
-import { MAX_JEV_BATCHES, MAX_JEV_CANDIDATES } from "../memory/categories.js";
-import type { Engine, SearchInput, SearchResult } from "../memory/engine.js";
-import {
-  NOT_RELEVANT_MESSAGE,
-  TypeSafeError,
-  applyRelevanceGate,
-  type RelevanceEvaluator,
-} from "./typesafe.js";
+import { budgetHits, sortHits, type Engine, type SearchHit, type SearchInput, type SearchResult } from "../memory/engine.js";
+import { MAX_JEV_EVALUATE_COUNT, TypeSafeError, type RelevanceEvaluator } from "./typesafe.js";
 
-export type MemoryContext = SearchResult & { message?: string };
+/** Jev keeps a memory only when its score is strictly above this. */
+export const RELEVANCE_THRESHOLD = 0.5;
+export const NOT_RELEVANT_MESSAGE =
+  "no matching memory. after work, memory_create if something happened like a decision , preferences , workflow , mistakes , instructions and you need to save it for later.";
+export const TOO_LARGE_TO_EVALUATE_MESSAGE = "Memory is too large to evaluate.";
 
+export interface RelevantSearchResult extends Omit<SearchResult, "hits"> {
+  hits: Array<SearchHit & { relevance: number }>;
+  rejected_count: number;
+  message?: string;
+}
+
+/** How a search was answered. `scores` maps each candidate Jev saw to its raw score. */
+export type RetrievalOutcome =
+  | { kind: "local"; result: SearchResult }
+  | Evaluated
+  | { kind: "fallback"; reason: string; result: SearchResult };
+export type Evaluated = { kind: "evaluated"; result: RelevantSearchResult; scores: ReadonlyMap<string, number> };
+
+/**
+ * Jev gates the `prepared` candidates when the evaluator has a key; with no key, or when Jev
+ * fails with a TypeSafeError, the `local` search answers instead. Other errors propagate.
+ */
+export async function relevanceOutcome(
+  prepared: () => SearchResult,
+  local: () => SearchResult,
+  evaluator: RelevanceEvaluator | undefined,
+): Promise<RetrievalOutcome> {
+  if (!evaluator || evaluator.available?.() === false) return { kind: "local", result: local() };
+  try {
+    return await applyRelevanceGate(prepared(), evaluator);
+  } catch (error) {
+    if (!(error instanceof TypeSafeError)) throw error;
+    return { kind: "fallback", reason: error.message, result: local() };
+  }
+}
+
+/** The search behind MCP memory_search, CLI recall and the recall hook. */
 export async function retrieveMemories(
   engine: Engine,
   input: SearchInput,
   evaluator?: RelevanceEvaluator,
-): Promise<MemoryContext> {
-  if (!evaluator || evaluator.available?.() === false) return engine.search(input);
-  try {
-    return await applyRelevanceGate(engine.prepareSearch(input), evaluator);
-  } catch (error) {
-    if (!(error instanceof TypeSafeError)) throw error;
-    process.stderr.write(`[context-eng] Jev unavailable; using FTS5 fallback: ${error.message}\n`);
-    return engine.search(input);
+): Promise<RetrievalOutcome> {
+  const outcome = await relevanceOutcome(() => engine.prepareSearch(input), () => engine.search(input), evaluator);
+  if (outcome.kind === "fallback") {
+    process.stderr.write(`[context-eng] Jev unavailable; using FTS5 fallback: ${outcome.reason}\n`);
   }
+  return outcome;
 }
 
-export function renderMemoryContext(result: MemoryContext, projectPath: string | undefined): string {
-  const evaluatedCandidates = Math.min(
-    result.retrieval.candidate_count,
-    MAX_JEV_CANDIDATES * MAX_JEV_BATCHES,
-  );
-  const channels = result.retrieval.channels.join("+") || "none";
-  const retrieval = result.retrieval.mode === "small"
-    ? `retrieval: small · eligible ${result.eligible_count}`
-    : `retrieval: large · ${evaluatedCandidates} candidates · ${channels}`;
-  const context = result.hits
-    .map((hit) => {
-      const project = hit.scope === "global" ? "global" : projectPath ?? "unbound";
-      const updated = new Date(hit.updated_at * 1000).toISOString();
-      return `[last updated: ${updated} | category: ${hit.category} | project: ${project}]\n${hit.content}`;
-    })
-    .join("\n\n");
-  return [retrieval, context, result.message || (context ? undefined : NOT_RELEVANT_MESSAGE)]
-    .filter(Boolean)
-    .join("\n\n");
+async function applyRelevanceGate(result: SearchResult, evaluator: RelevanceEvaluator): Promise<Evaluated> {
+  const candidates = result.hits.slice(0, MAX_JEV_EVALUATE_COUNT);
+  const scores = candidates.length === 0 ? [] : await evaluator.evaluate(result.query, candidates);
+  if (scores.length !== candidates.length) {
+    throw new TypeSafeError("TypeSafe relevance evaluation returned the wrong number of scores.");
+  }
+  const scored = candidates.map((hit, index) => ({ hit, score: scores[index]! }));
+  const approved = scored
+    .filter(({ score }) => score > RELEVANCE_THRESHOLD)
+    .map(({ hit, score }) => ({ ...hit, score: round(score), relevance: round(score) }));
+  const hits = budgetHits(sortHits(approved, result.sort), result.budget.max_hits, result.budget.max_tokens);
+  const message = hits.length === 0 ? NOT_RELEVANT_MESSAGE
+    : result.hits.length > MAX_JEV_EVALUATE_COUNT ? TOO_LARGE_TO_EVALUATE_MESSAGE
+    : undefined;
+  return {
+    kind: "evaluated",
+    result: {
+      ...result,
+      hits,
+      total_tokens: hits.reduce((sum, hit) => sum + hit.tokens, 0),
+      rejected_count: result.hits.length - approved.length,
+      ...(message === undefined ? {} : { message }),
+    },
+    scores: new Map(scored.map(({ hit, score }) => [hit.id, score])),
+  };
+}
+
+/** The memory_search / recall text: one retrieval line, then each memory with its provenance. */
+export function renderMemoryContext(outcome: RetrievalOutcome, projectPath: string | undefined): string {
+  const { hits, retrieval, eligible_count: eligible } = outcome.result;
+  const summary = retrieval.mode === "small"
+    ? `retrieval: small · eligible ${eligible}`
+    : `retrieval: large · ${Math.min(retrieval.candidate_count, MAX_JEV_EVALUATE_COUNT)} candidates · ${retrieval.channels.join("+") || "none"}`;
+  const context = hits.map((hit) => {
+    const project = hit.scope === "global" ? "global" : projectPath ?? "unbound";
+    const updated = new Date(hit.updated_at * 1000).toISOString();
+    return `[last updated: ${updated} | category: ${hit.category} | project: ${project}]\n${hit.content}`;
+  }).join("\n\n");
+  const message = outcome.kind === "evaluated" ? outcome.result.message : undefined;
+  return [summary, context, message ?? (context ? undefined : NOT_RELEVANT_MESSAGE)].filter(Boolean).join("\n\n");
+}
+
+export function round(value: number): number {
+  return Math.round(value * 1000) / 1000;
 }

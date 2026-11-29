@@ -2,9 +2,8 @@ import { isAbsolute } from "node:path";
 import { statSync } from "node:fs";
 import { Engine } from "../memory/engine.js";
 import { retrieveMemories } from "../retrieval/retrieval.js";
-import { loadTypeSafeApiKeyWithin } from "../retrieval/secrets.js";
 import { approxTokens } from "../memory/tokens.js";
-import { TypeSafeRelevanceEvaluator, type RelevanceEvaluator } from "../retrieval/typesafe.js";
+import { loadTypeSafeEvaluator, type RelevanceEvaluator } from "../retrieval/typesafe.js";
 
 export const RECALL_HARNESSES = ["claude", "codex"] as const;
 export type RecallHarness = (typeof RECALL_HARNESSES)[number];
@@ -131,15 +130,11 @@ export async function recallHook(raw: unknown, options: RecallHookOptions): Prom
       ...(options.home === undefined ? {} : { home: options.home }),
       refreshMaps: false,
     });
-    let evaluator = options.evaluator;
-    if (options.local) {
-      evaluator = undefined;
-    } else if (!evaluator) {
-      const loaded = await loadTypeSafeApiKeyWithin(KEYCHAIN_TIMEOUT_MS);
-      if (loaded.warning) process.stderr.write(`${loaded.warning}\n`);
-      evaluator = new TypeSafeRelevanceEvaluator({ apiKey: loaded.apiKey, timeoutMs: RELEVANCE_TIMEOUT_MS });
-    }
-    const result = await retrieveMemories(engine, { query: request.query, limit: 5 }, evaluator);
+    const evaluator = options.local ? undefined : options.evaluator ?? await loadTypeSafeEvaluator({
+      keychainTimeoutMs: KEYCHAIN_TIMEOUT_MS,
+      jevTimeoutMs: RELEVANCE_TIMEOUT_MS,
+    });
+    const { result } = await retrieveMemories(engine, { query: request.query, limit: 5 }, evaluator);
     const resolvedProject = engine.projectPath;
     const memories = result.hits.map((hit) => ({
       content: hit.content,

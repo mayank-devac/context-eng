@@ -38,8 +38,8 @@ import { resolveProjectPath } from "../memory/paths.js";
 import { MARKER_END, MARKER_START } from "../constants/strings.js";
 import { installPostsessionHook, parsePostsessionMode, runPostsessionHook } from "../hosts/postsession.js";
 import { renderMemoryContext, retrieveMemories } from "../retrieval/retrieval.js";
-import { ensureTypeSafeKey, loadTypeSafeApiKey, openOsKeychain } from "../retrieval/secrets.js";
-import { TypeSafeRelevanceEvaluator } from "../retrieval/typesafe.js";
+import { ensureTypeSafeKey, openOsKeychain } from "../retrieval/secrets.js";
+import { loadTypeSafeEvaluator } from "../retrieval/typesafe.js";
 
 
 const CURSOR_RULE_FILE = "context-eng-memory.mdc";
@@ -581,11 +581,9 @@ export async function main(): Promise<void> {
     }
     const engine = new Engine(projectPath === undefined ? { deferProject: true } : { projectPath });
     try {
-      const loaded = values.local ? undefined : await loadTypeSafeApiKey();
-      if (loaded?.warning) console.error(loaded.warning);
-      const evaluator = loaded === undefined ? undefined : new TypeSafeRelevanceEvaluator({ apiKey: loaded.apiKey });
-      const result = await retrieveMemories(engine, { query: values.query, filters: { scope }, limit }, evaluator);
-      process.stdout.write(`${renderMemoryContext(result, engine.projectPath)}\n`);
+      const evaluator = values.local ? undefined : await loadTypeSafeEvaluator();
+      const outcome = await retrieveMemories(engine, { query: values.query, filters: { scope }, limit }, evaluator);
+      process.stdout.write(`${renderMemoryContext(outcome, engine.projectPath)}\n`);
     } finally {
       engine.close();
     }
@@ -597,13 +595,12 @@ export async function main(): Promise<void> {
   }
 
   if (command === "mcp") {
-    const loaded = await loadTypeSafeApiKey();
-    if (loaded.warning) console.error(loaded.warning);
+    const evaluator = await loadTypeSafeEvaluator();
     const engine = new Engine({
       ...engineOpts(values.project),
       deferProject: values.project === undefined,
     });
-    await runStdio(engine, new TypeSafeRelevanceEvaluator({ apiKey: loaded.apiKey }));
+    await runStdio(engine, evaluator);
     return;
   }
 

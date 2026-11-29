@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
+import { errorMessage } from "../lib/errors.js";
+import { plainObject } from "../lib/json-config.js";
 import { Engine, EngineError, type SearchInput } from "../memory/engine.js";
 import { renderSearchInspection, runSearchInspection } from "../retrieval/inspect.js";
-import { loadTypeSafeApiKey } from "../retrieval/secrets.js";
-import { TypeSafeRelevanceEvaluator } from "../retrieval/typesafe.js";
+import { loadTypeSafeEvaluator } from "../retrieval/typesafe.js";
 
 const USAGE = `Usage:
   npm run inspect:search -- --project <path> --query <text> [--scope project|global|both] [--jev] [--json]
@@ -33,65 +34,43 @@ async function main(): Promise<void> {
     process.stdout.write(USAGE);
     return;
   }
-  if (values.input !== undefined && values.query !== undefined) {
-    throw new Error("use either --input or --query, not both");
-  }
-
-  const input = values.input !== undefined
-    ? parseInput(values.input)
-    : shorthandInput(values.query, values.scope);
+  const input = searchInput(values);
   const engine = new Engine({ projectPath: values.project ?? "." });
   try {
-    const jev = values.jev === true ? await loadTypeSafeApiKey() : undefined;
-    if (jev?.warning) console.error(jev.warning);
-    const report = await runSearchInspection(engine, input, {
-      evaluateJev: values.jev === true,
-      ...(jev ? { evaluator: new TypeSafeRelevanceEvaluator({ apiKey: jev.apiKey }) } : {}),
-    });
-    process.stdout.write(values.json === true ? `${JSON.stringify(report, null, 2)}\n` : renderSearchInspection(report));
+    const report = await runSearchInspection(engine, input, values.jev ? await loadTypeSafeEvaluator() : undefined);
+    process.stdout.write(values.json ? `${JSON.stringify(report, null, 2)}\n` : renderSearchInspection(report));
   } finally {
     engine.close();
   }
 }
 
-function parseInput(raw: string): SearchInput {
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(`--input must be valid JSON: ${error instanceof Error ? error.message : String(error)}`, {
-      cause: error,
-    });
+/** Rule B4: the flags become one SearchInput, or the run stops before any storage is opened. */
+function searchInput(values: { input?: string; query?: string; scope?: string }): SearchInput {
+  const { input, query, scope } = values;
+  if (input !== undefined && query !== undefined) throw new Error("use either --input or --query, not both");
+  if (input !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(input);
+    } catch (error) {
+      throw new Error(`--input must be valid JSON: ${errorMessage(error)}`, { cause: error });
+    }
+    if (!plainObject(parsed) || typeof parsed.query !== "string" || parsed.query.trim() === "") {
+      throw new Error("--input.query must be a non-empty string");
+    }
+    // normalizeSearch validates every other field, as it does for library callers.
+    return parsed as unknown as SearchInput;
   }
-  if (!isSearchInput(value)) throw new Error("--input.query must be a non-empty string");
-  return value;
-}
-
-function isSearchInput(value: unknown): value is SearchInput {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const query = (value as { query?: unknown }).query;
-  return typeof query === "string" && query.trim() !== "";
-}
-
-function shorthandInput(query: string | undefined, scope: string | undefined): SearchInput {
   if (query === undefined || query.trim() === "") throw new Error("--query is required when --input is omitted");
-  if (scope !== undefined && !isSearchScope(scope)) {
+  if (scope === undefined) return { query };
+  if (scope !== "project" && scope !== "global" && scope !== "both") {
     throw new Error("--scope must be project, global, or both");
   }
-  return {
-    query,
-    ...(scope !== undefined ? { filters: { scope } } : {}),
-  };
-}
-
-function isSearchScope(value: string): value is "project" | "global" | "both" {
-  return value === "project" || value === "global" || value === "both";
+  return { query, filters: { scope } };
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof EngineError
-    ? `${error.code}: ${error.message}`
-    : error instanceof Error ? error.message : String(error);
+  const message = error instanceof EngineError ? `${error.code}: ${error.message}` : errorMessage(error);
   process.stderr.write(`${message}\n\n${USAGE}`);
   process.exitCode = 1;
 });
