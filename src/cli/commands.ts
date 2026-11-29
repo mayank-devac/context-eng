@@ -1,0 +1,236 @@
+import { parseArgs } from "node:util";
+import { parsePostsessionMode } from "../hosts/postsession.js";
+import { parseRecallHarness, parseRecallMode, type RecallHarness, type RecallMode } from "../hosts/recall-hook.js";
+import { MAX_HITS } from "../memory/categories.js";
+
+export const USAGE = `Usage:
+  context-eng mcp [--project <path>]
+  context-eng doctor [--project <path>]
+  context-eng recall --query <text> [--project <path>] [--scope global|project|both] [--limit <1-50>] [--local]
+  context-eng init [--project <path>] [--yes]
+  context-eng init --recall manual|automatic|off [--harness claude|codex|opencode] [--scope global|project] [--project <path>] [--local] [--yes]
+  context-eng init --postsession manual|off [--harness claude|codex|opencode] [--scope global|project] [--project <path>] [--yes]
+  context-eng init --codex-only
+  context-eng init --opencode-only
+  context-eng init --cursor-only [--scope global|project|both] [--project <path>]
+  context-eng init --claude-only [--scope global|project|both] [--project <path>]
+  context-eng hook --harness claude|codex --mode manual|automatic [--project <path>] [--local]
+`;
+
+/** Every flag of every command. Which command accepts which is in ACCEPTS. */
+const FLAGS = {
+  project: { type: "string" },
+  scope: { type: "string" },
+  query: { type: "string" },
+  limit: { type: "string" },
+  local: { type: "boolean" },
+  recall: { type: "string" },
+  postsession: { type: "string" },
+  harness: { type: "string" },
+  mode: { type: "string" },
+  yes: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+  "context-eng-recall": { type: "boolean" },
+  "context-eng-postsession": { type: "boolean" },
+  "claude-only": { type: "boolean" },
+  "codex-only": { type: "boolean" },
+  "cursor-only": { type: "boolean" },
+  "opencode-only": { type: "boolean" },
+} as const;
+type Flag = Exclude<keyof typeof FLAGS, "help">;
+type Values = ReturnType<typeof parseArgs<{ options: typeof FLAGS; allowPositionals: true }>>["values"];
+
+/** `init` has four forms, picked by --recall, --postsession, or a --<host>-only flag. */
+type Form = "mcp" | "doctor" | "recall" | "hook" | "postsession" | "init" | "init --recall" | "init --postsession" | "init --<host>-only";
+
+const HOOK_HOST_FLAGS = ["claude-only", "codex-only", "opencode-only"] as const satisfies readonly Flag[];
+const POINTER_HOST_FLAGS = ["codex-only", "opencode-only", "cursor-only", "claude-only"] as const satisfies readonly Flag[];
+
+/** Rule B4: each form names the flags it accepts; anything else is refused before any work starts. */
+const ACCEPTS: Record<Form, readonly Flag[]> = {
+  mcp: ["project"],
+  doctor: ["project"],
+  recall: ["query", "project", "scope", "limit", "local"],
+  hook: ["harness", "mode", "project", "local", "context-eng-recall"],
+  postsession: ["harness", "project", "context-eng-postsession"],
+  init: ["project", "yes"],
+  "init --recall": ["recall", "harness", "scope", "project", "local", "yes", ...HOOK_HOST_FLAGS],
+  "init --postsession": ["postsession", "harness", "scope", "project", "yes", ...HOOK_HOST_FLAGS],
+  "init --<host>-only": ["scope", "project", ...POINTER_HOST_FLAGS],
+};
+
+const HOOK_HOSTS_ONLY = "This integration supports Claude Code, Codex, and OpenCode; select one with --harness";
+
+/** Refusals that need more than "does not accept": what to do instead. */
+const HOOK_FLAGS_NEED_HOOK_SETUP = "Hook configuration flags require init --recall or init --postsession";
+const REFUSAL_HINTS: Partial<Record<Form, Partial<Record<Flag, string>>>> = {
+  init: { harness: HOOK_FLAGS_NEED_HOOK_SETUP },
+  "init --<host>-only": { harness: HOOK_FLAGS_NEED_HOOK_SETUP },
+  "init --recall": { postsession: "Configure recall and postsession separately", "cursor-only": HOOK_HOSTS_ONLY },
+  "init --postsession": {
+    local: "postsession uses the harness model; --local only applies to recall",
+    "cursor-only": HOOK_HOSTS_ONLY,
+  },
+};
+
+export type RecallScope = "global" | "project" | "both";
+export type InstallScope = "global" | "project";
+export type RuleScope = "global" | "project" | "both";
+export type SetupHost = RecallHarness | "opencode";
+export type PointerHost = "codex" | "opencode" | "cursor" | "claude";
+export type HookSetup = { kind: "recall"; mode: RecallMode } | { kind: "postsession"; enabled: boolean };
+
+/** One parsed command line. Every field is validated; handlers never see raw flags. */
+export type Command =
+  | { name: "help" }
+  | { name: "mcp"; project: string | undefined }
+  | { name: "doctor"; project: string | undefined }
+  | { name: "recall"; query: string; project: string | undefined; scope: RecallScope; limit: number; local: boolean }
+  | { name: "hook"; harness: RecallHarness; mode: RecallMode; project: string | undefined; local: boolean }
+  | { name: "postsession" }
+  | { name: "init"; project: string | undefined; yes: boolean }
+  | {
+    name: "init-hooks";
+    setup: HookSetup;
+    /** undefined: choose at run time (every host when disabling, else the installed ones). */
+    hosts: readonly SetupHost[] | undefined;
+    scope: InstallScope;
+    project: string | undefined;
+    local: boolean;
+    yes: boolean;
+    notices: readonly string[];
+  }
+  | { name: "init-pointers"; hosts: readonly PointerHost[]; scope: RuleScope; project: string | undefined };
+
+/** The command line was not understood at all: print USAGE and exit 1. */
+export class UsageError extends Error {
+  override name = "UsageError";
+}
+
+export function parseCommand(argv: readonly string[]): Command {
+  let values: Values;
+  let positionals: string[];
+  try {
+    ({ values, positionals } = parseArgs({ args: [...argv], options: FLAGS, allowPositionals: true, strict: true }));
+  } catch (error) {
+    throw new UsageError("unknown flag or missing flag value", { cause: error });
+  }
+  if (values.help) return { name: "help" };
+  if (positionals.length !== 1) throw new UsageError("expected exactly one command");
+  const form = formOf(positionals[0]!, values);
+  refuseForeignFlags(form, values);
+  return build(form, values);
+}
+
+function formOf(command: string, values: Values): Form {
+  switch (command) {
+    case "mcp":
+    case "doctor":
+    case "recall":
+    case "hook":
+    case "postsession":
+      return command;
+    case "init":
+      if (values.recall !== undefined) return "init --recall";
+      if (values.postsession !== undefined) return "init --postsession";
+      if (POINTER_HOST_FLAGS.some((flag) => values[flag])) return "init --<host>-only";
+      return "init";
+    default:
+      throw new UsageError(`unknown command: ${command}`);
+  }
+}
+
+function refuseForeignFlags(form: Form, values: Values): void {
+  const accepted = ACCEPTS[form];
+  for (const flag of Object.keys(values) as Array<keyof Values>) {
+    if (flag === "help" || accepted.includes(flag)) continue;
+    const hint = REFUSAL_HINTS[form]?.[flag];
+    throw new Error(hint ?? `${form} does not accept --${flag}. It accepts: ${accepted.map((name) => `--${name}`).join(", ")}`);
+  }
+}
+
+function build(form: Form, values: Values): Command {
+  switch (form) {
+    case "mcp":
+    case "doctor":
+      return { name: form, project: values.project };
+    case "recall":
+      return {
+        name: "recall",
+        query: required(values.query?.trim() || undefined, "recall requires --query <text>"),
+        project: values.project,
+        scope: oneOf(values.scope ?? "both", ["global", "project", "both"], "--scope must be global, project, or both"),
+        limit: hitLimit(values.limit),
+        local: values.local === true,
+      };
+    case "hook":
+      return {
+        name: "hook",
+        harness: parseRecallHarness(required(values.harness, "hook requires --harness claude or codex")),
+        mode: parseRecallMode(values.mode ?? "manual"),
+        project: values.project,
+        local: values.local === true,
+      };
+    case "postsession":
+      parseRecallHarness(required(values.harness, "postsession requires --harness claude or codex"));
+      return { name: "postsession" };
+    case "init":
+      return { name: "init", project: values.project, yes: values.yes === true };
+    case "init --recall":
+    case "init --postsession":
+      return initHooks(values);
+    case "init --<host>-only":
+      return {
+        name: "init-pointers",
+        hosts: POINTER_HOST_FLAGS.filter((flag) => values[flag]).map((flag) => hostOfFlag(flag)),
+        scope: oneOf(values.scope ?? (values.project === undefined ? "global" : "project"), ["global", "project", "both"],
+          "scope must be one of: global, project, both"),
+        project: values.project,
+      };
+  }
+}
+
+function initHooks(values: Values): Command {
+  const setup: HookSetup = values.recall !== undefined
+    ? { kind: "recall", mode: parseRecallMode(values.recall) }
+    : { kind: "postsession", enabled: parsePostsessionMode(values.postsession ?? "") };
+  const notices = values.postsession === "on"
+    ? ["--postsession on is deprecated; installing manual postsession. Use --postsession manual."]
+    : [];
+  const scope = oneOf(values.scope ?? "global", ["global", "project"], "hook setup scope must be global or project");
+  if (scope === "project" && values.project === undefined) throw new Error("project hook setup requires --project <path>");
+  const hosts = hookHosts(values);
+  if (setup.kind === "recall" && setup.mode === "automatic" && hosts?.includes("opencode")) {
+    throw new Error("OpenCode has no prompt hook, so its recall is manual only. Use --recall manual for --harness opencode.");
+  }
+  return { name: "init-hooks", setup, hosts, scope, project: values.project, local: values.local === true, yes: values.yes === true, notices };
+}
+
+function hookHosts(values: Values): SetupHost[] | undefined {
+  const fromFlags = HOOK_HOST_FLAGS.filter((flag) => values[flag]).map((flag) => hostOfFlag(flag) as SetupHost);
+  if (values.harness !== undefined && fromFlags.length > 0) throw new Error("use --harness or the --*-only flags, not both");
+  if (values.harness !== undefined) {
+    return [oneOf(values.harness, ["claude", "codex", "opencode"], "hook setup supports --harness claude, codex, or opencode")];
+  }
+  return fromFlags.length > 0 ? fromFlags : undefined;
+}
+
+function hostOfFlag(flag: (typeof POINTER_HOST_FLAGS)[number]): PointerHost {
+  return flag.slice(0, -"-only".length) as PointerHost;
+}
+
+function hitLimit(raw: string | undefined): number {
+  const limit = raw === undefined ? MAX_HITS : Number(raw);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_HITS) throw new Error(`--limit must be an integer from 1 to ${MAX_HITS}`);
+  return limit;
+}
+
+function required<T>(value: T | undefined, message: string): T {
+  if (value === undefined) throw new Error(message);
+  return value;
+}
+
+function oneOf<const T extends string>(value: string, allowed: readonly T[], message: string): T {
+  if (!(allowed as readonly string[]).includes(value)) throw new Error(message);
+  return value as T;
+}

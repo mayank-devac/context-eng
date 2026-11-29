@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
-import { upsertMarkedBlock } from "../../src/cli/main.js";
+import { upsertMarkedBlock } from "../../src/cli/pointers.js";
 import {
   MARKER_END, MARKER_START, POSTSESSION_OWNER, POSTSESSION_OWNER_FLAG, RECALL_OWNER, RECALL_OWNER_FLAG,
 } from "../../src/constants/strings.js";
@@ -83,8 +83,6 @@ function write(file: string, text: string): void {
 }
 
 describe("invariant 8: marked-block upsert is idempotent and keeps the text outside the markers", () => {
-  // Restricted to text without our markers: a stray start marker, or an end marker before the
-  // start marker, breaks both halves (docs/reviews/phase-2-hosts.md); the fix belongs to phase 4a.
   const text = fc.string().filter((value) => !value.includes("<!-- context-eng:"));
 
   it("holds with or without an existing block", () => {
@@ -100,6 +98,31 @@ describe("invariant 8: marked-block upsert is idempotent and keeps the text outs
       expect(once.slice(0, at)).toBe(head);
       expect(once.slice(at + unit.length)).toBe(tail.endsWith("\n") ? tail : `${tail}\n`);
     }));
+  });
+});
+
+describe("invariant 8 with stray markers in the user's text (counterexamples from phase 2)", () => {
+  // A lone start marker, or an end marker before any start, must never be taken for our block.
+  const stray = fc.array(fc.oneof(fc.string().filter((value) => !value.includes("<!-- context-eng:")),
+    fc.constant(MARKER_START), fc.constant(MARKER_END)), { maxLength: 6 }).map((parts) => parts.join("\n"));
+
+  it("is idempotent and never deletes the user's text, for any mix of stray markers", () => {
+    fc.assert(fc.property(stray, fc.string().filter((value) => !value.includes("<!-- context-eng:")), (existing, body) => {
+      const block = `${MARKER_START}\n${body}\n${MARKER_END}\n`;
+      const once = upsertMarkedBlock(existing, block);
+      expect(upsertMarkedBlock(once, block)).toBe(once);
+      expect(once.split(MARKER_START).length - 1).toBeGreaterThanOrEqual(1);
+    }));
+  });
+
+  it.each([
+    ["a lone start marker", `a\n${MARKER_START}\nb`],
+    ["an end marker before a start marker", `x\n${MARKER_END}\ny\n${MARKER_START}\nz`],
+  ])("keeps the user's text around %s", (_, existing) => {
+    const block = `${MARKER_START}\nours\n${MARKER_END}\n`;
+    const twice = upsertMarkedBlock(upsertMarkedBlock(existing, block), block);
+    expect(twice.startsWith(existing.trimEnd())).toBe(true);
+    expect(twice.split("ours").length - 1).toBe(1);
   });
 });
 

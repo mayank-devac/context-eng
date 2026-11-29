@@ -23,25 +23,15 @@ describe("bin safety", () => {
     }
   });
 });
+import { parseCommand } from "../../src/cli/commands.js";
+import { promptHookSetup } from "../../src/cli/init.js";
 import {
   agentPointerBlock,
-  claudeRulePath,
-  codexAgentsPath,
-  cursorRulePath,
-  globalClaudeAgentsPath,
-  globalCursorRulePath,
-  promptHookSetup,
-  resolveCursorRuleScope,
-  upsertMarkedBlock,
   updateExistingPointer,
-  writeClaudeRule,
-  writeClaudeRules,
-  writeCodexAgentsPointer,
-  writeCursorRule,
-  writeCursorRules,
-  writeGlobalClaudePointer,
-  writeOpencodeAgentsPointer,
-} from "../../src/cli/main.js";
+  upsertMarkedBlock,
+  writeGlobalPointer,
+  writePointers,
+} from "../../src/cli/pointers.js";
 import { opencodeRulesFile } from "../../src/hosts/opencode.js";
 import { resolveProjectPath } from "../../src/memory/paths.js";
 
@@ -135,19 +125,55 @@ describe("agentPointerBlock", () => {
   });
 });
 
-describe("codexAgentsPath", () => {
-  it("points at ~/.codex/AGENTS.md", () => {
-    expect(codexAgentsPath("/tmp/home")).toBe(path.join("/tmp/home", ".codex", "AGENTS.md"));
-    expect(codexAgentsPath()).toBe(path.join(os.homedir(), ".codex", "AGENTS.md"));
+const tempDir = (name: string) => mkdtempSync(path.join(os.tmpdir(), `context-eng-${name}-`));
+const markers = (text: string) => text.split("<!-- context-eng:start -->").length - 1;
+
+describe("pointer file locations", () => {
+  it("writes each host's global file where that host reads it", () => {
+    const home = tempDir("home");
+    expect(writeGlobalPointer("codex", BLOCK, { home, env: {} })).toBe(path.join(home, ".codex", "AGENTS.md"));
+    expect(writeGlobalPointer("claude", BLOCK, { home, env: {} })).toBe(path.join(home, ".claude", "CLAUDE.md"));
+    expect(writeGlobalPointer("cursor", BLOCK, { home, env: {} })).toBe(path.join(home, ".cursor", "rules", "context-eng-memory.mdc"));
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("writes project rules for Cursor and Claude Code only", () => {
+    const home = tempDir("home");
+    const project = tempDir("project");
+    const resolved = resolveProjectPath(project);
+    expect(writePointers(["cursor", "claude"], BLOCK, { scope: "project", project, home })).toEqual([
+      path.join(resolved, ".cursor", "rules", "context-eng-memory.mdc"),
+      path.join(resolved, ".claude", "rules", "context-eng-memory.md"),
+    ]);
+    expect(writePointers(["codex"], BLOCK, { scope: "project", project, home })).toEqual([path.join(home, ".codex", "AGENTS.md")]);
+    rmSync(home, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
+  });
+
+  it("writes global, project, or both rule files", () => {
+    const home = tempDir("home");
+    const project = tempDir("project");
+    const resolved = resolveProjectPath(project);
+    const globalRule = path.join(home, ".cursor", "rules", "context-eng-memory.mdc");
+    const projectRule = path.join(resolved, ".cursor", "rules", "context-eng-memory.mdc");
+    expect(writePointers(["cursor"], BLOCK, { scope: "global", project: undefined, home })).toEqual([globalRule]);
+    expect(writePointers(["cursor"], BLOCK, { scope: "both", project, home })).toEqual([globalRule, projectRule]);
+    expect(() => writePointers(["claude"], BLOCK, { scope: "both", project: undefined, home })).toThrow("requires --project <path>");
+    rmSync(home, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
+  });
+
+  it("defaults the rule scope to global without --project and to project with it", () => {
+    expect(parseCommand(["init", "--cursor-only"])).toMatchObject({ scope: "global" });
+    expect(parseCommand(["init", "--cursor-only", "--project", "/repo"])).toMatchObject({ scope: "project" });
+    expect(parseCommand(["init", "--claude-only", "--scope", "both", "--project", "/repo"])).toMatchObject({ scope: "both" });
+    expect(parseCommand(["init", "--claude-only", "--scope", "global", "--project", "/repo"])).toMatchObject({ scope: "global" });
   });
 });
 
-describe("writeOpencodeAgentsPointer", () => {
-  const block = () => agentPointerBlock();
-  const markers = (text: string) => text.split("<!-- context-eng:start -->").length - 1;
-
+describe("OpenCode global instructions", () => {
   function home(): { home: string; agents: string; claude: string; done: () => void } {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "context-eng-home-"));
+    const dir = tempDir("home");
     return {
       home: dir,
       agents: path.join(dir, ".config", "opencode", "AGENTS.md"),
@@ -155,6 +181,7 @@ describe("writeOpencodeAgentsPointer", () => {
       done: () => rmSync(dir, { recursive: true, force: true }),
     };
   }
+  const write = (h: { home: string }, env: NodeJS.ProcessEnv = {}) => writeGlobalPointer("opencode", agentPointerBlock(), { home: h.home, env });
 
   it("points at AGENTS.md in the OpenCode config dir", () => {
     expect(opencodeRulesFile("/tmp/home", {}).agentsFile).toBe(path.join("/tmp/home", ".config", "opencode", "AGENTS.md"));
@@ -167,7 +194,7 @@ describe("writeOpencodeAgentsPointer", () => {
     writeFileSync(h.agents, "# Mine\n", "utf8");
     mkdirSync(path.dirname(h.claude), { recursive: true });
     writeFileSync(h.claude, "# Claude\n", "utf8");
-    expect(writeOpencodeAgentsPointer(block(), h.home, {})).toMatchObject({ file: h.agents, claudeFallback: false });
+    expect(write(h)).toBe(h.agents);
     const text = readFileSync(h.agents, "utf8");
     expect(text).toContain("# Mine");
     expect(markers(text)).toBe(1);
@@ -179,10 +206,11 @@ describe("writeOpencodeAgentsPointer", () => {
     const h = home();
     mkdirSync(path.dirname(h.claude), { recursive: true });
     writeFileSync(h.claude, "# Claude\n", "utf8");
-    expect(writeOpencodeAgentsPointer(block(), h.home, {})).toMatchObject({ file: h.claude, claudeFallback: true });
+    expect(write(h)).toBe(`${h.claude} (OpenCode reads it while ${h.agents} is absent; Claude Code reads it too. ` +
+      "If you create that AGENTS.md later, rerun context-eng init --opencode-only)");
     expect(existsSync(h.agents)).toBe(false);
     expect(markers(readFileSync(h.claude, "utf8"))).toBe(1);
-    writeOpencodeAgentsPointer(block(), h.home, {});
+    write(h);
     expect(markers(readFileSync(h.claude, "utf8"))).toBe(1);
     h.done();
   });
@@ -192,177 +220,71 @@ describe("writeOpencodeAgentsPointer", () => {
       const h = home();
       mkdirSync(path.dirname(h.claude), { recursive: true });
       writeFileSync(h.claude, "# Claude\n", "utf8");
-      expect(writeOpencodeAgentsPointer(block(), h.home, env)).toMatchObject({ file: h.agents, claudeFallback: false });
+      expect(write(h, env)).toBe(h.agents);
       expect(readFileSync(h.claude, "utf8")).toBe("# Claude\n");
       h.done();
     }
     const h = home();
-    expect(writeOpencodeAgentsPointer(block(), h.home, {})).toMatchObject({ file: h.agents, claudeFallback: false });
+    expect(write(h)).toBe(h.agents);
     expect(markers(readFileSync(h.agents, "utf8"))).toBe(1);
     h.done();
   });
 });
 
-describe("writeCodexAgentsPointer", () => {
-  it("upserts only the marked block into ~/.codex/AGENTS.md", () => {
-    const home = mkdtempSync(path.join(os.tmpdir(), "context-eng-home-"));
-    const existing = `# Codex\n\nKeep me.\n${BLOCK}\nTail.\n`;
-    const codexDir = path.join(home, ".codex");
-    const file = path.join(codexDir, "AGENTS.md");
-    mkdirSync(codexDir, { recursive: true });
-    writeFileSync(file, existing, "utf8");
+describe("global pointers keep the user's text", () => {
+  it.each(["codex", "claude"] as const)("upserts only the marked block into %s's global file", (host) => {
+    const home = tempDir("home");
+    const file = writeGlobalPointer(host, BLOCK, { home, env: {} });
+    writeFileSync(file, `# Mine\n\nKeep me.\n${BLOCK}\nTail.\n`, "utf8");
 
-    const updated = writeCodexAgentsPointer(agentPointerBlock(), home);
-    const next = readFileSync(updated, "utf8");
-
-    expect(updated).toBe(file);
-    expect(next).toContain("# Codex");
+    expect(writeGlobalPointer(host, agentPointerBlock(), { home, env: {} })).toBe(file);
+    const next = readFileSync(file, "utf8");
+    expect(next).toContain("# Mine");
     expect(next).toContain("Keep me.");
     expect(next).toContain("Tail.");
     expect(next).toContain("memory_search");
-    expect(next.split("<!-- context-eng:start -->")).toHaveLength(2);
-
+    expect(markers(next)).toBe(1);
     rmSync(home, { recursive: true, force: true });
   });
 });
 
-describe("cursorRulePath", () => {
-  it("points at .cursor/rules/context-eng-memory.mdc in the project", () => {
-    expect(cursorRulePath("/workspaces/demo")).toBe(
-      path.join("/workspaces/demo", ".cursor", "rules", "context-eng-memory.mdc"),
-    );
-  });
-});
-
-describe("globalCursorRulePath", () => {
-  it("points at ~/.cursor/rules/context-eng-memory.mdc", () => {
-    expect(globalCursorRulePath("/tmp/home")).toBe(
-      path.join("/tmp/home", ".cursor", "rules", "context-eng-memory.mdc"),
-    );
-  });
-});
-
-describe("resolveCursorRuleScope", () => {
-  it("defaults to global without project, project with project, and honors explicit scope", () => {
-    expect(resolveCursorRuleScope(undefined, undefined)).toBe("global");
-    expect(resolveCursorRuleScope(undefined, "/workspaces/demo")).toBe("project");
-    expect(resolveCursorRuleScope("both", "/workspaces/demo")).toBe("both");
-    expect(resolveCursorRuleScope("global", "/workspaces/demo")).toBe("global");
-  });
-});
-
-describe("writeCursorRules", () => {
-  it("writes global, project, or both rule files", () => {
-    const home = mkdtempSync(path.join(os.tmpdir(), "context-eng-home-"));
-    const project = mkdtempSync(path.join(os.tmpdir(), "context-eng-project-"));
-
-    expect(writeCursorRules(BLOCK, { scope: "global", home })).toEqual([globalCursorRulePath(home)]);
-    const resolvedProject = resolveProjectPath(project);
-    expect(writeCursorRules(BLOCK, { scope: "project", project })).toEqual([
-      cursorRulePath(resolvedProject),
-    ]);
-    expect(writeCursorRules(BLOCK, { scope: "both", project, home }).sort()).toEqual(
-      [globalCursorRulePath(home), cursorRulePath(resolvedProject)].sort(),
-    );
-
-    rmSync(home, { recursive: true, force: true });
-    rmSync(project, { recursive: true, force: true });
-  });
-});
-
-describe("writeCursorRule", () => {
+describe("project rule files", () => {
   it("creates a Cursor rule with frontmatter and upserts the marked block on update", () => {
-    const project = mkdtempSync(path.join(os.tmpdir(), "context-eng-project-"));
-    const file = cursorRulePath(project);
-    const first = writeCursorRule(BLOCK, project);
-    const created = readFileSync(first, "utf8");
-
-    expect(first).toBe(file);
+    const project = tempDir("project");
+    const [file] = writePointers(["cursor"], BLOCK, { scope: "project", project, home: project });
+    const created = readFileSync(file!, "utf8");
     expect(created).toContain("alwaysApply: true");
     expect(created).toContain("Use the memory MCP tools.");
 
-    const updated = writeCursorRule(agentPointerBlock(), project);
-    const next = readFileSync(updated, "utf8");
-
-    expect(updated).toBe(file);
+    writePointers(["cursor"], agentPointerBlock(), { scope: "project", project, home: project });
+    const next = readFileSync(file!, "utf8");
     expect(next).toContain("alwaysApply: true");
     expect(next).toContain("memory_search");
-    expect(next.split("<!-- context-eng:start -->")).toHaveLength(2);
-
+    expect(markers(next)).toBe(1);
+    expect(next.startsWith("---\ndescription:")).toBe(true);
     rmSync(project, { recursive: true, force: true });
   });
-});
 
-describe("claudeRulePath", () => {
-  it("points at .claude/rules/context-eng-memory.md in the project", () => {
-    expect(claudeRulePath("/workspaces/demo")).toBe(
-      path.join("/workspaces/demo", ".claude", "rules", "context-eng-memory.md"),
-    );
-  });
-});
-
-describe("globalClaudeAgentsPath", () => {
-  it("points at ~/.claude/CLAUDE.md", () => {
-    expect(globalClaudeAgentsPath("/tmp/home")).toBe(
-      path.join("/tmp/home", ".claude", "CLAUDE.md"),
-    );
-  });
-});
-
-describe("writeGlobalClaudePointer", () => {
-  it("keeps existing global Claude instructions around the marked block", () => {
-    const home = mkdtempSync(path.join(os.tmpdir(), "context-eng-home-"));
-    const file = globalClaudeAgentsPath(home);
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, `# Claude\nKeep me.\n${BLOCK}\nTail.\n`, "utf8");
-
-    expect(writeGlobalClaudePointer(agentPointerBlock(), home)).toBe(file);
-    const updated = readFileSync(file, "utf8");
-    expect(updated).toContain("Keep me.");
-    expect(updated).toContain("Tail.");
-    expect(updated).toContain("memory_search");
-    expect(updated.split("<!-- context-eng:start -->")).toHaveLength(2);
-
-    rmSync(home, { recursive: true, force: true });
-  });
-});
-
-describe("writeClaudeRules", () => {
-  it("writes global CLAUDE.md, project rules, or both", () => {
-    const home = mkdtempSync(path.join(os.tmpdir(), "context-eng-home-"));
-    const project = mkdtempSync(path.join(os.tmpdir(), "context-eng-project-"));
-    const resolvedProject = resolveProjectPath(project);
-
-    expect(writeClaudeRules(BLOCK, { scope: "global", home })).toEqual([globalClaudeAgentsPath(home)]);
-    expect(writeClaudeRules(BLOCK, { scope: "project", project })).toEqual([
-      claudeRulePath(resolvedProject),
-    ]);
-    expect(writeClaudeRules(BLOCK, { scope: "both", project, home }).sort()).toEqual(
-      [globalClaudeAgentsPath(home), claudeRulePath(resolvedProject)].sort(),
-    );
-
-    rmSync(home, { recursive: true, force: true });
+  it("keeps a Cursor rule byte-identical when rewritten with the same block", () => {
+    const project = tempDir("project");
+    const [file] = writePointers(["cursor"], BLOCK, { scope: "project", project, home: project });
+    const first = readFileSync(file!, "utf8");
+    writePointers(["cursor"], BLOCK, { scope: "project", project, home: project });
+    expect(readFileSync(file!, "utf8")).toBe(first);
     rmSync(project, { recursive: true, force: true });
   });
-});
 
-describe("writeClaudeRule", () => {
-  it("upserts the marked block without Cursor frontmatter", () => {
-    const project = mkdtempSync(path.join(os.tmpdir(), "context-eng-project-"));
-    const file = claudeRulePath(project);
-    const first = writeClaudeRule(BLOCK, project);
-    const created = readFileSync(first, "utf8");
-
-    expect(first).toBe(file);
+  it("upserts the Claude Code rule without Cursor frontmatter", () => {
+    const project = tempDir("project");
+    const [file] = writePointers(["claude"], BLOCK, { scope: "project", project, home: project });
+    const created = readFileSync(file!, "utf8");
     expect(created).not.toContain("alwaysApply");
     expect(created).toContain("Use the memory MCP tools.");
 
-    const updated = writeClaudeRule(agentPointerBlock(), project);
-    const next = readFileSync(updated, "utf8");
-
+    writePointers(["claude"], agentPointerBlock(), { scope: "project", project, home: project });
+    const next = readFileSync(file!, "utf8");
     expect(next).toContain("memory_search");
-    expect(next.split("<!-- context-eng:start -->")).toHaveLength(2);
-
+    expect(markers(next)).toBe(1);
     rmSync(project, { recursive: true, force: true });
   });
 });

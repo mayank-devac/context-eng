@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { MARKER_START, PACKAGE_NAME } from "../constants/strings.js";
-import { errorMessage } from "../lib/errors.js";
+import { assertNever, errorMessage } from "../lib/errors.js";
 import { readOptional } from "../lib/fs.js";
 import { plainObject } from "../lib/json-config.js";
-import { assertNever, codexServerLines, mcpServerEntry, opencodeServerEntry, unwrapCmd, usesPackageRunner } from "./harness.js";
+import { codexServerLines, mcpServerEntry, opencodeServerEntry, unwrapCmd, usesPackageRunner } from "./harness.js";
 import { HOST_IDS, HOST_SPECS, type HostId, opencodeConfigDir, opencodeConfigFiles } from "./specs.js";
 
 // `context-eng doctor`: a read-only check of every place that launches context-eng

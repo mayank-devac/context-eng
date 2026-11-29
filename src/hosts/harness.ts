@@ -1,7 +1,7 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { PACKAGE_NAME } from "../constants/strings.js";
-import { errorMessage } from "../lib/errors.js";
+import { assertNever, errorMessage } from "../lib/errors.js";
 import { readOptional, writeConfigAtomically } from "../lib/fs.js";
 import { type JsonObject, parseJsonObject, parseJsoncObject, plainObject, stripJsonc } from "../lib/json-config.js";
 import { HOST_SPECS, type HostHit, type HostId, type McpLaunch, opencodeConfigFile } from "./specs.js";
@@ -23,10 +23,6 @@ export interface HostReport { launch: McpLaunch; hosts: HostOutcome[] }
 
 export const NPX_FALLBACK_WARNING =
   "warning: using npx to start context-eng; install it globally (npm i -g context-eng) and rerun init for a stable launch.";
-
-export function assertNever(value: never): never {
-  throw new Error(`unexpected value: ${JSON.stringify(value)}`);
-}
 
 // Prefer fixed absolute paths. npx finds the package by name starting from the
 // current folder, so inside a folder whose package.json is also named
