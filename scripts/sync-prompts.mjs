@@ -20,10 +20,9 @@
 //   <!-- sync:recall-show -->
 //   ...shared text...
 //   <!-- /sync:recall-show -->
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { FRONTMATTER, REPO, git, runIfMain } from "./repo.mjs";
 
 const RECALL = [
   "system_prompts/recall/claude/SKILL.md",
@@ -79,11 +78,13 @@ export const GROUPS = [
   },
 ];
 
-const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n/;
-
-function regionMarkers(part) {
-  if (part.markers) return part.markers;
-  return [`<!-- sync:${part.region} -->`, `<!-- /sync:${part.region} -->`];
+/** The shared text of a marked part: what sits between its start and end markers. */
+function span(text, part, label) {
+  const [start, end] = part.markers ?? [`<!-- sync:${part.region} -->`, `<!-- /sync:${part.region} -->`];
+  const from = text.indexOf(start);
+  const to = text.indexOf(end, from + start.length);
+  if (from === -1 || to === -1) throw new Error(`${label}: missing ${start} … ${end}`);
+  return { head: text.slice(0, from + start.length), inner: text.slice(from + start.length, to), tail: text.slice(to) };
 }
 
 function trimNewlines(text) {
@@ -94,37 +95,49 @@ function trimNewlines(text) {
 export function extract(text, part, label = "file") {
   if (part === "whole") return trimNewlines(text);
   if (part === "body") return trimNewlines(text.replace(FRONTMATTER, ""));
-  const [start, end] = regionMarkers(part);
-  const from = text.indexOf(start);
-  const to = text.indexOf(end, from + start.length);
-  if (from === -1 || to === -1) throw new Error(`${label}: missing ${start} … ${end}`);
-  return trimNewlines(text.slice(from + start.length, to));
+  return trimNewlines(span(text, part, label).inner);
 }
 
 /** Returns `text` with the shared text of `part` replaced by `content`. */
 export function replace(text, part, content, label = "file") {
   if (part === "whole") return `${content}\n`;
-  if (part === "body") {
-    const head = FRONTMATTER.exec(text)?.[0] ?? "";
-    return `${head}${content}\n`;
-  }
-  const [start, end] = regionMarkers(part);
-  const from = text.indexOf(start);
-  const to = text.indexOf(end, from + start.length);
-  if (from === -1 || to === -1) throw new Error(`${label}: missing ${start} … ${end}`);
-  return `${text.slice(0, from + start.length)}\n${content}\n${text.slice(to)}`;
+  if (part === "body") return `${FRONTMATTER.exec(text)?.[0] ?? ""}${content}\n`;
+  const { head, tail } = span(text, part, label);
+  return `${head}\n${content}\n${tail}`;
 }
 
-function git(root, args) {
+function readCopies(root, group) {
+  return group.files.map((entry) => {
+    const file = typeof entry === "string" ? { path: entry, part: group.part } : entry;
+    const absolute = path.join(root, file.path);
+    if (!existsSync(absolute)) throw new Error(`${file.path}: file is missing`);
+    const text = readFileSync(absolute, "utf8");
+    return { ...file, absolute, text, shared: extract(text, file.part, file.path) };
+  });
+}
+
+/** A copy counts as edited when its shared text differs from HEAD, or it has no readable HEAD version. */
+function editedSinceHead(root, copy) {
+  const committed = git(["show", `HEAD:${copy.path}`], root);
+  if (committed === null) return true;
   try {
-    return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return extract(committed, copy.part, copy.path) !== copy.shared;
   } catch {
-    return null;
+    return true;
   }
 }
 
-function normalizeFiles(group) {
-  return group.files.map((file) => (typeof file === "string" ? { path: file, part: group.part } : file));
+/** The copy every other copy is rewritten from: the forced one, else the single edited version. */
+function chooseSource(root, copies, forced) {
+  const chosen = forced && copies.find((copy) => copy.path === forced);
+  if (chosen) return { source: chosen };
+  const edited = copies.filter((copy) => editedSinceHead(root, copy));
+  const versions = new Set(edited.map((copy) => copy.shared));
+  if (versions.size === 1) return { source: edited[0] };
+  const why = versions.size === 0
+    ? "no copy changed since the last commit, so the source is unclear"
+    : `several copies changed differently (${edited.map((copy) => copy.path).join(", ")})`;
+  return { error: `${why}. Rerun with --from <file> to choose the source.` };
 }
 
 /**
@@ -133,73 +146,42 @@ function normalizeFiles(group) {
  * Returns `{ changed, drift, errors }`: rewritten paths, out-of-sync group names, and messages.
  */
 export function sync(root, options = {}) {
-  const groups = options.groups ?? GROUPS;
   const forced = options.from ? path.relative(root, path.resolve(root, options.from)).split(path.sep).join("/") : null;
-  const changed = [];
-  const drift = [];
-  const errors = [];
-
-  for (const group of groups) {
-    const files = normalizeFiles(group);
-    const copies = [];
+  const result = { changed: [], drift: [], errors: [] };
+  for (const group of options.groups ?? GROUPS) {
+    const fail = (message) => result.errors.push(`[${group.name}] ${message}`);
+    let copies;
     try {
-      for (const file of files) {
-        const absolute = path.join(root, file.path);
-        if (!existsSync(absolute)) throw new Error(`${file.path}: file is missing`);
-        const text = readFileSync(absolute, "utf8");
-        copies.push({ ...file, absolute, text, shared: extract(text, file.part, file.path) });
-      }
+      copies = readCopies(root, group);
     } catch (error) {
-      errors.push(`[${group.name}] ${error.message}`);
+      fail(error.message);
       continue;
     }
-
-    const distinct = new Set(copies.map((copy) => copy.shared));
-    if (distinct.size === 1) continue;
-    drift.push(group.name);
+    if (new Set(copies.map((copy) => copy.shared)).size === 1) continue;
+    result.drift.push(group.name);
     if (options.check) {
-      errors.push(`[${group.name}] copies differ: ${copies.map((copy) => copy.path).join(", ")}`);
+      fail(`copies differ: ${copies.map((copy) => copy.path).join(", ")}`);
       continue;
     }
-
-    let source = forced ? copies.find((copy) => copy.path === forced) : undefined;
-    if (!source) {
-      const edited = copies.filter((copy) => {
-        const committed = git(root, ["show", `HEAD:${copy.path}`]);
-        if (committed === null) return true;
-        try {
-          return extract(committed, copy.part, copy.path) !== copy.shared;
-        } catch {
-          return true;
-        }
-      });
-      const versions = new Set(edited.map((copy) => copy.shared));
-      if (versions.size !== 1) {
-        const why = versions.size === 0
-          ? "no copy changed since the last commit, so the source is unclear"
-          : `several copies changed differently (${edited.map((copy) => copy.path).join(", ")})`;
-        errors.push(`[${group.name}] ${why}. Rerun with --from <file> to choose the source.`);
+    const { source, error } = chooseSource(root, copies, forced);
+    if (error) {
+      fail(error);
+      continue;
+    }
+    for (const copy of copies.filter((candidate) => candidate.shared !== source.shared)) {
+      if (options.stage && git(["diff", "--name-only", "--", copy.path], root)?.trim()) {
+        fail(`${copy.path} has unstaged edits; stage or stash them, then commit again.`);
         continue;
       }
-      source = edited[0];
-    }
-
-    for (const copy of copies) {
-      if (copy.shared === source.shared) continue;
-      if (options.stage) {
-        const unstaged = git(root, ["diff", "--name-only", "--", copy.path]);
-        if (unstaged && unstaged.trim()) {
-          errors.push(`[${group.name}] ${copy.path} has unstaged edits; stage or stash them, then commit again.`);
-          continue;
-        }
-      }
       writeFileSync(copy.absolute, replace(copy.text, copy.part, source.shared, copy.path), "utf8");
-      if (options.stage) git(root, ["add", "--", copy.path]);
-      changed.push(`${copy.path} (from ${source.path})`);
+      if (options.stage) git(["add", "--", copy.path], root);
+      result.changed.push(`${copy.path} (from ${source.path})`);
     }
   }
-  return { changed, drift, errors };
+  return result;
 }
+
+const USAGE = "Usage: node scripts/sync-prompts.mjs [--check | --stage] [--from <file>]\n";
 
 function main(argv) {
   const options = { check: false, stage: false, from: undefined };
@@ -209,15 +191,14 @@ function main(argv) {
     else if (arg === "--stage") options.stage = true;
     else if (arg === "--from") options.from = argv[++i];
     else if (arg === "-h" || arg === "--help") {
-      process.stdout.write("Usage: node scripts/sync-prompts.mjs [--check | --stage] [--from <file>]\n");
+      process.stdout.write(USAGE);
       return 0;
     } else {
       process.stderr.write(`sync-prompts: unknown argument ${arg}\n`);
       return 2;
     }
   }
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const { changed, drift, errors } = sync(root, options);
+  const { changed, drift, errors } = sync(REPO, options);
   for (const line of changed) process.stdout.write(`sync-prompts: updated ${line}\n`);
   for (const line of errors) process.stderr.write(`sync-prompts: ${line}\n`);
   if (options.check && !errors.length) process.stdout.write(`sync-prompts: all ${GROUPS.length} groups in sync\n`);
@@ -225,6 +206,4 @@ function main(argv) {
   return errors.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  process.exit(main(process.argv.slice(2)));
-}
+runIfMain(import.meta.url, main);

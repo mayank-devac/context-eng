@@ -42,7 +42,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "prepublishOnly": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:test": "tsc -p tsconfig.test.json",
@@ -51,7 +51,7 @@
     "inspect:search": "tsx src/cli/inspect-cli.ts",
     "start": "node dist/cli-entry.js mcp",
     "test": "vitest run",
-    "lint": "eslint src test",
+    "lint": "eslint src test scripts",
     "release": "bash scripts/release.sh",
     "update-device": "bash scripts/release.sh update",
     "prepare": "node scripts/install-git-hooks.mjs",

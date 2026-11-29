@@ -9,9 +9,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { FRONTMATTER, REPO, runIfMain } from "./repo.mjs";
 
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 // Allowed top-level manifest keys, from each host's schema or reference.
@@ -29,8 +28,13 @@ function readJson(file, problems) {
   }
 }
 
+/** Parsed JSON, or null when the file is missing or broken (a broken file is reported). */
+function readJsonIfPresent(file, problems) {
+  return existsSync(file) ? readJson(file, problems) : null;
+}
+
 function frontmatter(text) {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
+  const match = FRONTMATTER.exec(text);
   if (!match) return null;
   const fields = {};
   for (const line of match[1].split(/\r?\n/)) {
@@ -113,15 +117,15 @@ export function validatePlugin(root = path.join(REPO, "plugins", "context-eng"))
     if (!existsSync(path.join(root, "server.js"))) problems.push("opencode: missing server.js entry at the plugin root");
   }
 
-  const claudeMcp = existsSync(path.join(root, ".mcp.json")) ? readJson(path.join(root, ".mcp.json"), problems) : null;
-  checkMcp("claude .mcp.json", root, claudeMcp, "CLAUDE_PLUGIN_ROOT", problems);
-  const codexMcp = existsSync(path.join(root, "mcp.json")) ? readJson(path.join(root, "mcp.json"), problems) : null;
-  checkMcp("codex mcp.json", root, codexMcp, "PLUGIN_ROOT", problems);
-  const agyMcp = existsSync(path.join(root, "mcp_config.json")) ? readJson(path.join(root, "mcp_config.json"), problems) : null;
-  checkMcp("antigravity mcp_config.json", root, agyMcp, "PLUGIN_ROOT", problems);
+  for (const [label, file, variable] of [
+    ["claude .mcp.json", ".mcp.json", "CLAUDE_PLUGIN_ROOT"],
+    ["codex mcp.json", "mcp.json", "PLUGIN_ROOT"],
+    ["antigravity mcp_config.json", "mcp_config.json", "PLUGIN_ROOT"],
+  ]) {
+    checkMcp(label, root, readJsonIfPresent(path.join(root, file), problems), variable, problems);
+  }
 
-  const hooksFile = path.join(root, "hooks", "hooks.json");
-  const hooks = existsSync(hooksFile) ? readJson(hooksFile, problems) : null;
+  const hooks = readJsonIfPresent(path.join(root, "hooks", "hooks.json"), problems);
   if (!hooks?.hooks || typeof hooks.hooks !== "object") problems.push("hooks/hooks.json: needs a top-level \"hooks\" object");
   for (const group of hooks?.hooks?.SessionStart ?? []) {
     for (const handler of group.hooks ?? []) {
@@ -151,11 +155,13 @@ export function validatePlugin(root = path.join(REPO, "plugins", "context-eng"))
 
   for (const rule of ["rules/AGENTS.md", "rules/context-eng.mdc"]) {
     const file = path.join(root, rule);
-    if (!existsSync(file)) problems.push(`missing ${rule}`);
-    else if (!readFileSync(file, "utf8").includes("<!-- context-eng:start -->")) problems.push(`${rule}: missing instructions block`);
-  }
-  if (existsSync(path.join(root, "rules", "context-eng.mdc")) && frontmatter(readFileSync(path.join(root, "rules", "context-eng.mdc"), "utf8"))?.alwaysApply !== "true") {
-    problems.push("rules/context-eng.mdc: needs alwaysApply: true");
+    if (!existsSync(file)) {
+      problems.push(`missing ${rule}`);
+      continue;
+    }
+    const text = readFileSync(file, "utf8");
+    if (!text.includes("<!-- context-eng:start -->")) problems.push(`${rule}: missing instructions block`);
+    if (rule.endsWith(".mdc") && frontmatter(text)?.alwaysApply !== "true") problems.push(`${rule}: needs alwaysApply: true`);
   }
   if (existsSync(path.join(root, "CLAUDE.md"))) problems.push("CLAUDE.md at the plugin root is not loaded by Claude Code; use rules/AGENTS.md");
 
@@ -166,12 +172,11 @@ export function validatePlugin(root = path.join(REPO, "plugins", "context-eng"))
     ".agents/plugins/marketplace.json": (entry) => entry.source?.path === `./${relativeRoot}`,
   };
   for (const [file, matches] of Object.entries(marketplaces)) {
-    const absolute = path.join(REPO, file);
-    if (!existsSync(absolute)) {
+    if (!existsSync(path.join(REPO, file))) {
       problems.push(`missing marketplace ${file}`);
       continue;
     }
-    const market = readJson(absolute, problems);
+    const market = readJson(path.join(REPO, file), problems);
     const entry = market?.plugins?.find((plugin) => plugin.name === "context-eng");
     if (!entry) problems.push(`${file}: no context-eng plugin entry`);
     else if (!matches(entry)) problems.push(`${file}: context-eng source must point at ${relativeRoot}`);
@@ -206,6 +211,4 @@ function main(argv) {
   return problems.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  process.exit(main(process.argv.slice(2)));
-}
+runIfMain(import.meta.url, main);
