@@ -5,7 +5,8 @@ import {
   relevanceOutcome,
   renderMemoryContext,
 } from "../../src/retrieval/retrieval.js";
-import { MAX_JEV_EVALUATE_COUNT, TypeSafeError, type RelevanceEvaluator } from "../../src/retrieval/typesafe.js";
+import { MAX_JEV_EVALUATE_COUNT } from "../../src/memory/categories.js";
+import { TypeSafeError, type RelevanceEvaluator } from "../../src/retrieval/typesafe.js";
 import { gate, hit, hits, searchResult } from "./fixtures.js";
 
 const scoring = (score: (index: number) => number): RelevanceEvaluator => ({

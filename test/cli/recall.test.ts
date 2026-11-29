@@ -62,7 +62,7 @@ describe("recall command", () => {
   });
 
   it("searches global memories without creating a project catalog", () => {
-    const engine = new Engine({ home, deferProject: true });
+    const engine = new Engine({ home });
     try {
       engine.create({ scope: "global", category: "decision", content: "Login requires secure cookies." });
     } finally {

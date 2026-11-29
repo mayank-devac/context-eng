@@ -1,5 +1,6 @@
-import { budgetHits, sortHits, type Engine, type SearchHit, type SearchInput, type SearchResult } from "../memory/engine.js";
-import { MAX_JEV_EVALUATE_COUNT, TypeSafeError, type RelevanceEvaluator } from "./typesafe.js";
+import { MAX_JEV_EVALUATE_COUNT } from "../memory/categories.js";
+import { budgetHits, round, sortHits, type Engine, type SearchHit, type SearchInput, type SearchResult } from "../memory/engine.js";
+import { TypeSafeError, type RelevanceEvaluator } from "./typesafe.js";
 
 /** Jev keeps a memory only when its score is strictly above this. */
 export const RELEVANCE_THRESHOLD = 0.5;
@@ -91,8 +92,4 @@ export function renderMemoryContext(outcome: RetrievalOutcome, projectPath: stri
   }).join("\n\n");
   const message = outcome.kind === "evaluated" ? outcome.result.message : undefined;
   return [summary, context, message ?? (context ? undefined : NOT_RELEVANT_MESSAGE)].filter(Boolean).join("\n\n");
-}
-
-export function round(value: number): number {
-  return Math.round(value * 1000) / 1000;
 }

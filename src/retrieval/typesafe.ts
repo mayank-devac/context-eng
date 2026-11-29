@@ -1,14 +1,12 @@
 import { errorMessage } from "../lib/errors.js";
 import { plainObject } from "../lib/json-config.js";
-import { MAX_JEV_BATCHES, MAX_JEV_CANDIDATES } from "../memory/categories.js";
+import { MAX_JEV_CANDIDATES, MAX_JEV_EVALUATE_COUNT } from "../memory/categories.js";
 import type { SearchHit } from "../memory/engine.js";
 import { loadTypeSafeApiKey } from "./secrets.js";
 
 const DEFAULT_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 /** @context-eng-locked Jev request deadline. Do not change unless the user asks. */
 export const DEFAULT_JEV_TIMEOUT_MS = 10_000;
-/** Invariant 7: Jev sees at most this many candidates per search, in batches of MAX_JEV_CANDIDATES. */
-export const MAX_JEV_EVALUATE_COUNT = MAX_JEV_CANDIDATES * MAX_JEV_BATCHES;
 
 /** Scores how useful each candidate is for `query`: one score in [0, 1] per candidate, in order. */
 export interface RelevanceEvaluator {

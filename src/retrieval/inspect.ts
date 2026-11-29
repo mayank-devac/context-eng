@@ -1,7 +1,8 @@
 import type { Engine } from "../memory/engine.js";
-import type { SearchCandidate, SearchHit, SearchInput, SearchResult } from "../memory/search.js";
-import { RELEVANCE_THRESHOLD, relevanceOutcome, round, type Evaluated, type RelevantSearchResult } from "./retrieval.js";
-import { MAX_JEV_EVALUATE_COUNT, type RelevanceEvaluator } from "./typesafe.js";
+import { MAX_JEV_EVALUATE_COUNT } from "../memory/categories.js";
+import { round, type SearchCandidate, type SearchHit, type SearchInput, type SearchResult } from "../memory/search.js";
+import { RELEVANCE_THRESHOLD, relevanceOutcome, type Evaluated, type RelevantSearchResult } from "./retrieval.js";
+import type { RelevanceEvaluator } from "./typesafe.js";
 
 export interface SearchInspectionCandidate extends SearchCandidate {
   position: number;

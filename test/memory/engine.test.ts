@@ -144,7 +144,7 @@ describe("category databases", () => {
 describe("deferred project binding", () => {
   it("allows global memory but rejects project access until an explicit bind", () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "ce-unbound-home-"));
-    const engine = new Engine({ home, deferProject: true });
+    const engine = new Engine({ home });
     try {
       expect(engine.projectPath).toBeUndefined();
       expect(existsSync(path.join(home, "projects"))).toBe(false);

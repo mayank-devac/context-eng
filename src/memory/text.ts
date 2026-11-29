@@ -36,16 +36,10 @@ export function hasMultipleSentences(content: string): boolean {
   return /[.!?]["')\]]*\s+[A-Za-z]/.test(content.trim());
 }
 
-/** Structured labels are stored as normalized comma-separated values for FTS display. */
+/** Labels are stored as one comma-separated column; this is the only way they are read back. */
 export function parseLabels(labels: string | null | undefined): string[] {
-  if (!labels) return [];
-  return labels
-    .split(",")
-    .map((t) => normalizeLabel(t))
-    .filter((t) => t.length > 0);
+  return labels ? normalizeLabels(labels.split(",")) : [];
 }
-
-export const parseTags = parseLabels;
 
 export function normalizeLabel(value: string): string {
   return value.normalize("NFKC").trim().toLocaleLowerCase("en-US");
@@ -55,13 +49,6 @@ export function normalizeLabels(values: readonly string[] | undefined): string[]
   if (!values) return [];
   return [...new Set(values.map(normalizeLabel).filter(Boolean))];
 }
-
-export function serializeLabels(values: readonly string[] | undefined): string | null {
-  const clean = normalizeLabels(values);
-  return clean.length ? clean.join(",") : null;
-}
-
-export const serializeTags = serializeLabels;
 
 /**
  * Build an FTS5 MATCH expression from free text. Each token is quoted so

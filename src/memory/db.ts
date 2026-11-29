@@ -1,13 +1,23 @@
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { STAGING, type Category, type Scope } from "./categories.js";
+import { parseLabels } from "./text.js";
+import { approxTokens } from "./tokens.js";
 
 export type Db = Database.Database;
 
+/** Older builds stored milliseconds; a seconds timestamp stays below 10^12 until the year 33658. */
 const MS_FLOOR = 1_000_000_000_000;
+/** Category databases at this PRAGMA user_version have had their millisecond timestamps repaired. */
+const SECONDS_VERSION = 1;
 
 export function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
+}
+
+export function toSeconds(timestamp: number): number {
+  return timestamp >= MS_FLOOR ? Math.floor(timestamp / 1000) : timestamp;
 }
 
 export interface MemoryRow {
@@ -31,6 +41,23 @@ export interface CategoryRecord {
   display_name: string;
   db_file: string;
   created_at: number;
+}
+
+export interface Memory {
+  id: string;
+  scope: Scope;
+  category: Category;
+  content: string;
+  subject?: string;
+  topics: string[];
+  tags: string[];
+  links: string[];
+  importance: number;
+  staging: boolean;
+  active: boolean;
+  tokens: number;
+  created_at: number;
+  updated_at: number;
 }
 
 const CATEGORY_SCHEMA = `
@@ -107,34 +134,40 @@ CREATE TABLE IF NOT EXISTS metadata (
 );
 `;
 
-function configure(db: Db): void {
+const COLUMNS = [
+  "id", "project_id", "chat_id", "category", "content", "subject", "topics", "tags", "links",
+  "importance", "active", "created_at", "updated_at",
+] as const;
+const LABEL_COLUMNS = [["topic", "topics"], ["tag", "tags"], ["link", "links"]] as const;
+
+function open(file: string, schema: string): Db {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const db = new Database(file);
   db.pragma("journal_mode = WAL");
   db.pragma("busy_timeout = 5000");
   db.pragma("synchronous = NORMAL");
   db.pragma("foreign_keys = ON");
+  db.exec(schema);
+  return db;
 }
 
 export function openCategoryDb(file: string): Db {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const db = new Database(file);
-  configure(db);
-  db.exec(CATEGORY_SCHEMA);
-  db.exec(`
-    UPDATE memories SET created_at = created_at / 1000 WHERE created_at >= ${MS_FLOOR};
-    UPDATE memories SET updated_at = updated_at / 1000 WHERE updated_at >= ${MS_FLOOR};
-  `);
+  const db = open(file, CATEGORY_SCHEMA);
+  if ((db.pragma("user_version", { simple: true }) as number) < SECONDS_VERSION) {
+    db.function("to_seconds", { deterministic: true }, (value) => toSeconds(Number(value)));
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE memories SET created_at = to_seconds(created_at), updated_at = to_seconds(updated_at)
+         WHERE created_at >= ? OR updated_at >= ?`,
+      ).run(MS_FLOOR, MS_FLOOR);
+      db.pragma(`user_version = ${SECONDS_VERSION}`);
+    })();
+  }
   return db;
 }
 
-/** Compatibility alias for callers that open a single category database. */
-export const openDb = openCategoryDb;
-
 export function openCatalog(file: string): Db {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const db = new Database(file);
-  configure(db);
-  db.exec(CATALOG_SCHEMA);
-  return db;
+  return open(file, CATALOG_SCHEMA);
 }
 
 export function listCategories(catalog: Db): CategoryRecord[] {
@@ -149,6 +182,7 @@ export function categoryRecord(catalog: Db, canonical: string): CategoryRecord |
     .get(canonical) as CategoryRecord | undefined;
 }
 
+/** Inserts unless the name is already registered; returns whichever record the catalog holds. */
 export function registerCategory(catalog: Db, record: CategoryRecord): CategoryRecord {
   catalog
     .prepare(
@@ -159,29 +193,11 @@ export function registerCategory(catalog: Db, record: CategoryRecord): CategoryR
   return categoryRecord(catalog, record.canonical) ?? record;
 }
 
-export function metadataValue(catalog: Db, key: string): string | undefined {
-  const row = catalog.prepare(`SELECT value FROM metadata WHERE key = ?`).get(key) as
-    | { value: string }
-    | undefined;
-  return row?.value;
-}
-
-export function setMetadata(catalog: Db, key: string, value: string): void {
-  catalog
-    .prepare(
-      `INSERT INTO metadata (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    )
-    .run(key, value);
-}
-
-export function insertRow(db: Db, row: MemoryRow, ignore = false): void {
+/** `schema` is "main" or the name of an ATTACHed category database. */
+export function insertRow(db: Db, row: MemoryRow, { schema = "main", orIgnore = false } = {}): void {
   db.prepare(
-    `INSERT ${ignore ? "OR IGNORE " : ""}INTO memories
-     (id, project_id, chat_id, category, content, subject, topics, tags, links,
-      importance, active, created_at, updated_at)
-     VALUES (@id, @project_id, @chat_id, @category, @content, @subject, @topics, @tags, @links,
-             @importance, @active, @created_at, @updated_at)`,
+    `INSERT ${orIgnore ? "OR IGNORE " : ""}INTO ${schema}.memories (${COLUMNS.join(", ")})
+     VALUES (${COLUMNS.map((column) => `@${column}`).join(", ")})`,
   ).run(row);
 }
 
@@ -193,17 +209,31 @@ export function updateRow(db: Db, row: MemoryRow): void {
   ).run(row);
 }
 
-export function replaceLabels(
-  db: Db,
-  memoryId: string,
-  labels: { topics: readonly string[]; tags: readonly string[]; links: readonly string[] },
-): void {
-  const remove = db.prepare(`DELETE FROM memory_labels WHERE memory_id = ?`);
-  const insert = db.prepare(`INSERT INTO memory_labels (memory_id, kind, value) VALUES (?, ?, ?)`);
-  db.transaction(() => {
-    remove.run(memoryId);
-    for (const value of labels.topics) insert.run(memoryId, "topic", value);
-    for (const value of labels.tags) insert.run(memoryId, "tag", value);
-    for (const value of labels.links) insert.run(memoryId, "link", value);
-  })();
+/** Rebuilds a memory's label rows from its label columns, so the two can never disagree. */
+export function writeLabels(db: Db, row: MemoryRow, schema = "main"): void {
+  db.prepare(`DELETE FROM ${schema}.memory_labels WHERE memory_id = ?`).run(row.id);
+  const insert = db.prepare(`INSERT INTO ${schema}.memory_labels (memory_id, kind, value) VALUES (?, ?, ?)`);
+  for (const [kind, column] of LABEL_COLUMNS) {
+    for (const value of parseLabels(row[column])) insert.run(row.id, kind, value);
+  }
+}
+
+export function toMemory(row: MemoryRow, scope: Scope): Memory {
+  const memory: Memory = {
+    id: row.id,
+    scope,
+    category: row.category,
+    content: row.content,
+    topics: parseLabels(row.topics),
+    tags: parseLabels(row.tags),
+    links: parseLabels(row.links),
+    importance: row.importance,
+    staging: row.chat_id === STAGING,
+    active: row.active === 1,
+    tokens: approxTokens(row.content),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+  if (row.subject) memory.subject = row.subject;
+  return memory;
 }

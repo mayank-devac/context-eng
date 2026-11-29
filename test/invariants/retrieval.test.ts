@@ -9,7 +9,8 @@ import {
   renderMemoryContext,
 } from "../../src/retrieval/retrieval.js";
 import { loadTypeSafeApiKey } from "../../src/retrieval/secrets.js";
-import { MAX_JEV_EVALUATE_COUNT, TypeSafeError, TypeSafeRelevanceEvaluator } from "../../src/retrieval/typesafe.js";
+import { MAX_JEV_EVALUATE_COUNT } from "../../src/memory/categories.js";
+import { TypeSafeError, TypeSafeRelevanceEvaluator } from "../../src/retrieval/typesafe.js";
 import { fakeJev, gate, hit, searchResult } from "../retrieval/fixtures.js";
 
 const unitScore = fc.double({ min: 0, max: 1, noNaN: true });

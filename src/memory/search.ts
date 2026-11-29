@@ -1,20 +1,16 @@
 import {
-  MAX_FILTER_VALUE_LENGTH,
-  MAX_FILTER_VALUES,
+  MAX_EXHAUSTIVE_SEARCH_ROWS,
+  MAX_EXHAUSTIVE_SEARCH_TOKENS,
   MAX_HITS,
-  MAX_JEV_BATCHES,
-  MAX_JEV_CANDIDATES,
+  MAX_JEV_EVALUATE_COUNT,
+  MAX_READ_TOKENS,
   MAX_SEARCH_CATEGORIES,
-  isCategory,
-  isScope,
   canonicalCategory,
   type Category,
   type Scope,
 } from "./categories.js";
-import type { CategoryRecord, Db, MemoryRow } from "./db.js";
-import { listCategories } from "./db.js";
-import { buildFtsQuery, keywords, lexicalQueryTerms, normalizeLabel, normalizeLabels } from "./text.js";
-import type { Memory } from "./engine.js";
+import { nowSeconds, toMemory, type Db, type Memory, type MemoryRow } from "./db.js";
+import { buildFtsQuery, correctTypoQuery, keywords, lexicalQueryTerms, normalizeLabel, normalizeLabels } from "./text.js";
 
 export type EngineErrorCode =
   | "INVALID_CATEGORY"
@@ -24,6 +20,7 @@ export type EngineErrorCode =
   | "INVALID_FILTER"
   | "INVALID_TIME"
   | "INVALID_SORT"
+  | "INVALID_LIMIT"
   | "EMPTY_CONTENT"
   | "TOO_LONG"
   | "NOT_ONE_SENTENCE"
@@ -85,10 +82,11 @@ export interface SearchInput {
   query: string;
   /** Omit to search every category available in the selected scope(s). */
   categories?: Category[] | undefined;
-  filters?: SearchFilters;
-  hints?: SearchHints;
-  sort?: SearchSort;
-  limit?: number;
+  filters?: SearchFilters | undefined;
+  hints?: SearchHints | undefined;
+  sort?: SearchSort | undefined;
+  /** An integer from 1 to MAX_HITS; defaults to MAX_HITS. */
+  limit?: number | undefined;
 }
 
 export interface SearchResult {
@@ -123,153 +121,76 @@ export interface SearchDebugSnapshot {
   correctedQuery?: string;
 }
 
+/** One category database to read, and the scope its rows belong to. */
 export interface SearchSource {
   db: Db;
   scope: Scope;
-  record: CategoryRecord;
 }
 
+/** Search input after validation. `categories` undefined means every category in `scopes`. */
 export interface NormalizedSearch {
-  input: SearchInput;
-  categories: string[];
-  allCategories: boolean;
+  query: string;
+  categories: string[] | undefined;
   filters: SearchFilters;
-  hints: {
-    topics: string[];
-    tags: string[];
-    links: string[];
-    categories: string[];
-  };
+  hints: { topics: string[]; tags: string[]; links: string[]; categories: string[] };
   sort: Required<SearchSort>;
   limit: number;
   scopes: Scope[];
-  time?: { field: "created_at" | "updated_at"; from?: number; to?: number };
+  time: { field: "created_at" | "updated_at"; from?: number; to?: number } | undefined;
 }
 
-export interface SearchAccess {
-  catalogFor(scope: Scope): Db;
-  dbForRecord(scope: Scope, record: CategoryRecord): Db;
-  recordFor(scope: Scope, category: Category): CategoryRecord | undefined;
-  toHit(row: MemoryRow, scope: Scope): SearchHit;
-}
+const CHANNEL_ORDER: readonly RetrievalChannel[] = ["fts", "labels", "typo", "fill"];
+const SORT_VALUE: Record<SearchSort["by"], (hit: SearchHit) => number> = {
+  relevance: (hit) => hit.score,
+  updated: (hit) => hit.updated_at,
+  created: (hit) => hit.created_at,
+  importance: (hit) => hit.importance,
+};
 
-export function normalizeImportance(value: number): number {
-  if (typeof value !== "number" || Number.isNaN(value) || value < 0 || value > 1) {
-    throw new EngineError("INVALID_IMPORTANCE", "importance must be a number between 0 and 1");
-  }
-  return value;
-}
-
-export function normalizeSubject(value: string | undefined): string {
-  if (value === undefined) return "";
-  const normalized = normalizeLabel(value);
-  if (normalized.length > MAX_FILTER_VALUE_LENGTH) {
-    throw new EngineError("INVALID_FILTER", `subject must be at most ${MAX_FILTER_VALUE_LENGTH} characters`);
-  }
-  return normalized;
-}
-
-export function normalizeStoredLabels(name: string, values: readonly string[] | undefined): string[] {
-  const normalized = normalizeLabels(values);
-  if (normalized.length > MAX_FILTER_VALUES) {
-    throw new EngineError("INVALID_FILTER", `${name} accepts at most ${MAX_FILTER_VALUES} values`);
-  }
-  if (normalized.some((value) => value.length > MAX_FILTER_VALUE_LENGTH)) {
-    throw new EngineError("INVALID_FILTER", `${name} values must be at most ${MAX_FILTER_VALUE_LENGTH} characters`);
-  }
-  return normalized;
-}
-
+/**
+ * Checks what TypeScript and the MCP schema cannot: the hit cap is a real integer, names stay unique after
+ * normalization, and time bounds parse. Enum checks stay because `inspect:search --input` passes raw JSON.
+ */
 export function normalizeSearch(input: SearchInput): NormalizedSearch {
-  const requestedCategories = input.categories;
-  const allCategories = requestedCategories === undefined;
-  let categories: string[] = [];
-  if (requestedCategories !== undefined) {
-    if (requestedCategories.length < 1 || requestedCategories.length > MAX_SEARCH_CATEGORIES) {
-      throw new EngineError(
-        "INVALID_CATEGORIES",
-        `categories must contain 1 to ${MAX_SEARCH_CATEGORIES} values when provided`,
-      );
-    }
-    if (!requestedCategories.every(isCategory)) {
-      throw new EngineError("INVALID_CATEGORY", "each category must be 1 to 64 characters");
-    }
-    categories = requestedCategories.map(canonicalCategory);
-    if (new Set(categories).size !== categories.length) {
-      throw new EngineError("INVALID_CATEGORIES", "categories must be unique after normalization");
-    }
+  const limit = input.limit ?? MAX_HITS;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_HITS) {
+    throw new EngineError("INVALID_LIMIT", `limit must be an integer from 1 to ${MAX_HITS}`);
+  }
+  const sort: Required<SearchSort> = { by: input.sort?.by ?? "relevance", order: input.sort?.order ?? "desc" };
+  if (!Object.hasOwn(SORT_VALUE, sort.by) || (sort.order !== "asc" && sort.order !== "desc")) {
+    throw new EngineError("INVALID_SORT", "sort.by must be relevance, updated, created, or importance; order asc or desc");
   }
   const filters = input.filters ?? {};
-  const hints = normalizeHints(input.hints);
   const scope = filters.scope ?? "both";
-  if (scope !== "both" && !isScope(scope)) {
-    throw new EngineError("INVALID_SCOPE", "filter scope must be both, global, or project");
-  }
-  if (filters.minImportance !== undefined) normalizeImportance(filters.minImportance);
-  if (filters.subject !== undefined) normalizeSubject(filters.subject);
-  for (const [name, filter] of [
-    ["topics", filters.topics],
-    ["tags", filters.tags],
-    ["links", filters.links],
-  ] as const) {
-    if (!filter) continue;
-    normalizeStoredLabels(name, filter.values);
-    if (filter.match !== undefined && filter.match !== "any" && filter.match !== "all") {
-      throw new EngineError("INVALID_FILTER", `${name}.match must be any or all`);
-    }
-  }
-  const sort: Required<SearchSort> = {
-    by: input.sort?.by ?? "relevance",
-    order: input.sort?.order ?? "desc",
-  };
-  if (!["relevance", "updated", "created", "importance"].includes(sort.by)) {
-    throw new EngineError("INVALID_SORT", "invalid sort field");
-  }
-  if (sort.order !== "asc" && sort.order !== "desc") {
-    throw new EngineError("INVALID_SORT", "sort order must be asc or desc");
-  }
-  const limit = Math.max(1, Math.min(input.limit ?? MAX_HITS, MAX_HITS));
-  const scopes: Scope[] = scope === "both" ? ["global", "project"] : [scope];
-  const time = normalizeTime(filters.time);
   return {
-    input,
-    categories,
-    allCategories,
+    query: input.query,
+    categories: uniqueCategories("categories", input.categories, "INVALID_CATEGORIES"),
     filters,
-    hints,
+    hints: {
+      topics: hintLabels("hints.topics", input.hints?.topics),
+      tags: hintLabels("hints.tags", input.hints?.tags),
+      links: hintLabels("hints.links", input.hints?.links),
+      categories: uniqueCategories("hints.categories", input.hints?.categories, "INVALID_FILTER") ?? [],
+    },
     sort,
     limit,
-    scopes,
-    ...(time !== undefined ? { time } : {}),
+    scopes: scope === "both" ? ["global", "project"] : [scope],
+    time: normalizeTime(filters.time),
   };
 }
 
-function normalizeHints(hints: SearchHints | undefined): NormalizedSearch["hints"] {
-  const topics = normalizeHintLabels("hints.topics", hints?.topics);
-  const tags = normalizeHintLabels("hints.tags", hints?.tags);
-  const links = normalizeHintLabels("hints.links", hints?.links);
-  const rawCategories = hints?.categories;
-  let categories: string[] = [];
-  if (rawCategories !== undefined) {
-    if (rawCategories.length < 1 || rawCategories.length > MAX_SEARCH_CATEGORIES) {
-      throw new EngineError("INVALID_FILTER", `hints.categories accepts 1 to ${MAX_SEARCH_CATEGORIES} values`);
-    }
-    if (!rawCategories.every(isCategory)) {
-      throw new EngineError("INVALID_FILTER", "hints.categories values must be 1 to 64 characters");
-    }
-    categories = [...new Set(rawCategories.map(canonicalCategory))];
-    if (categories.length !== rawCategories.length) {
-      throw new EngineError("INVALID_FILTER", "hints.categories values must be unique after normalization");
-    }
+function uniqueCategories(name: string, values: readonly Category[] | undefined, code: EngineErrorCode): string[] | undefined {
+  if (values === undefined) return undefined;
+  const canonical = [...new Set(values.map(canonicalCategory))];
+  if (values.length < 1 || values.length > MAX_SEARCH_CATEGORIES || canonical.length !== values.length) {
+    throw new EngineError(code, `${name} must hold 1 to ${MAX_SEARCH_CATEGORIES} values that are unique after normalization`);
   }
-  return { topics, tags, links, categories };
+  return canonical;
 }
 
-function normalizeHintLabels(name: string, values: readonly string[] | undefined): string[] {
-  if (values === undefined) return [];
-  if (values.length < 1) throw new EngineError("INVALID_FILTER", `${name} must not be empty when provided`);
-  const normalized = normalizeStoredLabels(name, values);
-  if (normalized.length !== values.length) {
+function hintLabels(name: string, values: readonly string[] | undefined): string[] {
+  const normalized = normalizeLabels(values);
+  if (values !== undefined && normalized.length !== values.length) {
     throw new EngineError("INVALID_FILTER", `${name} values must be unique and non-empty after normalization`);
   }
   return normalized;
@@ -280,31 +201,27 @@ function normalizeTime(time: TimeFilter | undefined): NormalizedSearch["time"] {
   if (time.preset && (time.from || time.to)) {
     throw new EngineError("INVALID_TIME", "time preset cannot be combined with from or to");
   }
-  const field = time.field === "created" ? "created_at" : "updated_at";
   if (time.field !== undefined && time.field !== "created" && time.field !== "updated") {
     throw new EngineError("INVALID_TIME", "time field must be created or updated");
   }
-  if (time.preset) {
-    const now = new Date();
-    const start = new Date(now);
-    if (time.preset === "this_month") {
-      start.setHours(0, 0, 0, 0);
-      start.setDate(1);
-    } else if (time.preset === "this_week") {
-      const day = start.getDay();
-      start.setDate(start.getDate() - (day === 0 ? 6 : day - 1));
-      start.setHours(0, 0, 0, 0);
-    } else {
-      throw new EngineError("INVALID_TIME", "time preset must be this_week or this_month");
-    }
-    return { field, from: Math.floor(start.getTime() / 1000), to: Math.floor(now.getTime() / 1000) };
-  }
+  const field = time.field === "created" ? "created_at" : "updated_at";
+  if (time.preset) return { field, from: presetStart(time.preset), to: nowSeconds() };
   const from = parseIsoTime(time.from, "from");
   const to = parseIsoTime(time.to, "to");
   if (from !== undefined && to !== undefined && from > to) {
     throw new EngineError("INVALID_TIME", "time.from must not be after time.to");
   }
   return { field, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) };
+}
+
+/** Local midnight on the first day of this month, or on this week's Monday. */
+function presetStart(preset: string): number {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  if (preset === "this_month") start.setDate(1);
+  else if (preset === "this_week") start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  else throw new EngineError("INVALID_TIME", "time preset must be this_week or this_month");
+  return Math.floor(start.getTime() / 1000);
 }
 
 function parseIsoTime(value: string | undefined, name: string): number | undefined {
@@ -314,230 +231,180 @@ function parseIsoTime(value: string | undefined, name: string): number | undefin
   return Math.floor(milliseconds / 1000);
 }
 
-export function sqlFilter(search: NormalizedSearch, alias: string): { sql: string; params: unknown[] } {
-  const clauses = [`${alias}.active = 1`];
+function sqlFilter({ filters, time }: NormalizedSearch): { sql: string; params: unknown[] } {
+  const clauses = ["m.active = 1"];
   const params: unknown[] = [];
-  if (!search.filters.includeStaging) clauses.push(`${alias}.chat_id IS NULL`);
-  if (search.filters.minImportance !== undefined) {
-    clauses.push(`${alias}.importance >= ?`);
-    params.push(search.filters.minImportance);
-  }
-  if (search.filters.subject !== undefined) {
-    clauses.push(`${alias}.subject = ?`);
-    params.push(normalizeSubject(search.filters.subject));
-  }
-  if (search.time?.from !== undefined) {
-    clauses.push(`${alias}.${search.time.field} >= ?`);
-    params.push(search.time.from);
-  }
-  if (search.time?.to !== undefined) {
-    clauses.push(`${alias}.${search.time.field} <= ?`);
-    params.push(search.time.to);
-  }
-  for (const [kind, filter] of [
-    ["topic", search.filters.topics],
-    ["tag", search.filters.tags],
-    ["link", search.filters.links],
-  ] as const) {
-    if (!filter) continue;
-    const values = normalizeStoredLabels(`${kind}s`, filter.values);
+  const where = (clause: string, ...values: unknown[]) => {
+    clauses.push(clause);
+    params.push(...values);
+  };
+  if (!filters.includeStaging) where("m.chat_id IS NULL");
+  if (filters.minImportance !== undefined) where("m.importance >= ?", filters.minImportance);
+  if (filters.subject !== undefined) where("m.subject = ?", normalizeLabel(filters.subject));
+  if (time?.from !== undefined) where(`m.${time.field} >= ?`, time.from);
+  if (time?.to !== undefined) where(`m.${time.field} <= ?`, time.to);
+  for (const [kind, filter] of [["topic", filters.topics], ["tag", filters.tags], ["link", filters.links]] as const) {
+    const values = normalizeLabels(filter?.values);
     if (values.length === 0) continue;
-    const placeholders = values.map(() => "?").join(", ");
-    if ((filter.match ?? "any") === "all") {
-      clauses.push(
-        `(SELECT COUNT(DISTINCT label.value) FROM memory_labels label
-          WHERE label.memory_id = ${alias}.id AND label.kind = ? AND label.value IN (${placeholders})) = ?`,
-      );
-      params.push(kind, ...values, values.length);
-    } else {
-      clauses.push(
-        `EXISTS (SELECT 1 FROM memory_labels label
-                 WHERE label.memory_id = ${alias}.id AND label.kind = ? AND label.value IN (${placeholders}))`,
-      );
-      params.push(kind, ...values);
-    }
+    const labelRows = `FROM memory_labels label WHERE label.memory_id = m.id AND label.kind = ?
+      AND label.value IN (${values.map(() => "?").join(", ")})`;
+    if (filter?.match === "all") where(`(SELECT COUNT(DISTINCT label.value) ${labelRows}) = ?`, kind, ...values, values.length);
+    else where(`EXISTS (SELECT 1 ${labelRows})`, kind, ...values);
   }
   return { sql: clauses.join(" AND "), params };
 }
 
-export function searchSources(search: NormalizedSearch, access: SearchAccess): SearchSource[] {
-  const sources: SearchSource[] = [];
-  if (search.allCategories) {
-    for (const scope of search.scopes) {
-      for (const record of listCategories(access.catalogFor(scope))) {
-        sources.push({ db: access.dbForRecord(scope, record), scope, record });
-      }
-    }
-    return sources;
+/**
+ * Small notebooks (at most 60 rows and 12,000 tokens) go to Jev whole. Otherwise candidates are FTS and
+ * exact hint-label matches, with one typo-corrected FTS retry when FTS finds nothing in a large notebook,
+ * and in large mode a fill up to Jev's 90-candidate cap. Local search (`forJev` false) applies the
+ * hit and token budget; for Jev the gate applies it after scoring.
+ */
+export function selectCandidates(search: NormalizedSearch, sources: readonly SearchSource[], forJev: boolean): SearchDebugSnapshot {
+  const filter = sqlFilter(search);
+  const eligible = sources.flatMap(({ db, scope }) =>
+    (db.prepare(`SELECT m.* FROM memories m WHERE ${filter.sql}`).all(...filter.params) as MemoryRow[])
+      .map((row) => toHit(row, scope, row.importance)));
+  const eligibleTokens = eligible.reduce((sum, hit) => sum + hit.tokens, 0);
+  const mode = eligible.length <= MAX_EXHAUSTIVE_SEARCH_ROWS && eligibleTokens <= MAX_EXHAUSTIVE_SEARCH_TOKENS
+    ? "small"
+    : "large";
+
+  const snapshot = (candidates: SearchCandidate[], usedFts: boolean, channels: RetrievalChannel[], correctedQuery?: string) => {
+    const sorted = sortHits(candidates.map((candidate) => candidate.hit), search.sort);
+    const hits = forJev ? sorted : budgetHits(sorted, search.limit, MAX_READ_TOKENS);
+    const result: SearchResult = {
+      query: search.query,
+      hits,
+      total_tokens: hits.reduce((sum, hit) => sum + hit.tokens, 0),
+      budget: { max_hits: search.limit, max_tokens: MAX_READ_TOKENS },
+      sort: search.sort,
+      eligible_count: eligible.length,
+      used_fts: usedFts,
+      retrieval: { mode, eligible_tokens: eligibleTokens, channels, candidate_count: candidates.length },
+    };
+    return { result, eligible, candidates, ...(correctedQuery !== undefined ? { correctedQuery } : {}) };
+  };
+
+  if (forJev && mode === "small") {
+    const everything = eligible.map((hit) => ({ hit, channels: ["all" as const], matchedLabels: [], categoryHintBoosted: false }));
+    return snapshot(everything, false, ["all"]);
   }
-  for (const canonical of search.categories) {
-    let found = false;
-    for (const scope of search.scopes) {
-      const record = access.recordFor(scope, canonical);
-      if (!record) continue;
-      found = true;
-      sources.push({ db: access.dbForRecord(scope, record), scope, record });
+  let fts = ftsScores(sources, filter, search.query);
+  let usedTypo = false;
+  let correctedQuery: string | undefined;
+  if (mode === "large" && fts.size === 0) {
+    const vocabulary = eligible.map((hit) =>
+      [hit.content, hit.subject, ...hit.topics, ...hit.tags, ...hit.links].filter(Boolean).join(" "));
+    correctedQuery = correctTypoQuery(search.query, vocabulary) ?? undefined;
+    if (correctedQuery !== undefined) {
+      fts = ftsScores(sources, filter, correctedQuery);
+      usedTypo = fts.size > 0;
     }
-    if (!found) throw new EngineError("INVALID_CATEGORY", `unknown category: ${canonical}`);
   }
-  return sources;
+  const candidates = mergeCandidates(eligible, fts, search, { fill: mode === "large", usedTypo });
+  const channels = CHANNEL_ORDER.filter((channel) => candidates.some((candidate) => candidate.channels.includes(channel)));
+  return snapshot(candidates, fts.size > 0, channels, correctedQuery);
 }
 
-export function countEligible(source: SearchSource, search: NormalizedSearch): number {
-  const filter = sqlFilter(search, "m");
-  const row = source.db
-    .prepare(`SELECT COUNT(*) AS count FROM memories m WHERE ${filter.sql}`)
-    .get(...filter.params) as { count: number };
-  return row.count;
+function toHit(row: MemoryRow, scope: Scope, score: number): SearchHit {
+  return { ...toMemory(row, scope), score };
 }
 
-export function readAllEligible(sources: SearchSource[], search: NormalizedSearch, access: SearchAccess): SearchHit[] {
-  return sources.flatMap((source) => {
-    const filter = sqlFilter(search, "m");
-    const rows = source.db
-      .prepare(`SELECT m.* FROM memories m WHERE ${filter.sql}`)
-      .all(...filter.params) as MemoryRow[];
-    return rows.map((row) => ({ ...access.toHit(row, source.scope), score: row.importance }));
-  });
-}
-
-export function readFtsCandidates(
-  sources: SearchSource[],
-  search: NormalizedSearch,
-  access: SearchAccess,
-  query = search.input.query,
-): SearchHit[] {
+/** FTS relevance by memory id: 75% BM25 (relative to the best match), 15% query coverage, 10% importance. */
+function ftsScores(sources: readonly SearchSource[], filter: { sql: string; params: unknown[] }, query: string): Map<string, number> {
   const match = buildFtsQuery(query);
-  if (!match) return [];
+  if (!match) return new Map();
   const queryTerms = lexicalQueryTerms(query);
-  const candidates: Array<{ row: MemoryRow; scope: Scope; lexical: number; coverage: number }> = [];
-  for (const source of sources) {
-    const filter = sqlFilter(search, "m");
-    const rows = source.db
-      .prepare(
-        `SELECT m.*, bm25(memories_fts, 1.0, 0.7, 0.5, 0.5, 0.4) AS rank
-         FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
-         WHERE memories_fts MATCH ? AND ${filter.sql}
-         ORDER BY rank`,
-      )
-      .all(match, ...filter.params) as Array<MemoryRow & { rank: number }>;
-    for (const { rank, ...row } of rows) {
-      const coverage = lexicalCoverage(queryTerms, row);
-      if (queryTerms.length >= 4 && coverage < 0.25) continue;
-      candidates.push({ row, scope: source.scope, lexical: Math.max(0, -rank), coverage });
-    }
-  }
-  const maxLexical = Math.max(...candidates.map((candidate) => candidate.lexical), 0) || 1;
-  const ranked = candidates
-    .map(({ row, scope, lexical, coverage }) => ({
-      ...access.toHit(row, scope),
-      score: round(0.75 * (lexical / maxLexical) + 0.15 * coverage + 0.1 * row.importance),
-    }))
-    .sort((a, b) => b.score - a.score || b.updated_at - a.updated_at);
-  return ranked;
+  const matches = sources.flatMap(({ db }) =>
+    (db.prepare(
+      `SELECT m.*, bm25(memories_fts, 1.0, 0.7, 0.5, 0.5, 0.4) AS rank
+       FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
+       WHERE memories_fts MATCH ? AND ${filter.sql}`,
+    ).all(match, ...filter.params) as Array<MemoryRow & { rank: number }>)
+      .map((row) => ({ row, lexical: Math.max(0, -row.rank), coverage: lexicalCoverage(queryTerms, row) }))
+      // Long queries need a quarter of their terms present, so one shared word cannot match.
+      .filter(({ coverage }) => queryTerms.length < 4 || coverage >= 0.25));
+  const maxLexical = matches.reduce((max, { lexical }) => Math.max(max, lexical), 0) || 1;
+  return new Map(matches.map(({ row, lexical, coverage }) =>
+    [row.id, round(0.75 * (lexical / maxLexical) + 0.15 * coverage + 0.1 * row.importance)]));
 }
 
-export function mergeSearchCandidates(
+function lexicalCoverage(queryTerms: readonly string[], row: MemoryRow): number {
+  if (queryTerms.length === 0) return 1;
+  const available = new Set(keywords([row.content, row.subject, row.topics, row.tags, row.links].filter(Boolean).join(" ")));
+  return queryTerms.filter((term) => available.has(term)).length / queryTerms.length;
+}
+
+/**
+ * Ranks rows with a signal first (FTS and labels > labels > FTS; then signal strength), and in large mode
+ * fills the rest of Jev's cap with unsignaled rows: project first, category hints, importance, recency.
+ */
+function mergeCandidates(
   eligible: readonly SearchHit[],
-  ftsHits: readonly SearchHit[],
-  search: NormalizedSearch,
+  fts: ReadonlyMap<string, number>,
+  { hints }: NormalizedSearch,
   options: { fill: boolean; usedTypo: boolean },
-): { hits: SearchHit[]; candidates: SearchCandidate[]; channels: RetrievalChannel[] } {
-  const ftsById = new Map(ftsHits.map((hit) => [hit.id, hit]));
-  const totalLabelHints = search.hints.topics.length + search.hints.tags.length + search.hints.links.length;
-  const signaled = eligible.flatMap((hit) => {
-    const fts = ftsById.get(hit.id);
-    const matchedLabels = matchingHintLabels(hit, search.hints);
-    if (!fts && matchedLabels.length === 0) return [];
-    const bucket = fts && matchedLabels.length > 0 ? 3 : matchedLabels.length > 0 ? 2 : 1;
-    const signal = fts?.score ?? (totalLabelHints > 0 ? matchedLabels.length / totalLabelHints : 0);
-    const categoryHintBoosted = search.hints.categories.includes(canonicalCategory(hit.category));
+): SearchCandidate[] {
+  const labelHintCount = hints.topics.length + hints.tags.length + hints.links.length;
+  const hinted = (hit: SearchHit) => hints.categories.includes(canonicalCategory(hit.category));
+  const signaled = eligible.flatMap((hit): SearchCandidate[] => {
+    const ftsScore = fts.get(hit.id);
+    const matchedLabels = matchingHintLabels(hit, hints);
+    if (ftsScore === undefined && matchedLabels.length === 0) return [];
+    const bucket = (ftsScore === undefined ? 0 : 1) + (matchedLabels.length > 0 ? 2 : 0);
+    const signal = ftsScore ?? matchedLabels.length / labelHintCount;
     const channels: RetrievalChannel[] = [];
-    if (fts) channels.push("fts");
+    if (ftsScore !== undefined) channels.push("fts");
     if (matchedLabels.length > 0) channels.push("labels");
-    if (fts && options.usedTypo) channels.push("typo");
+    if (ftsScore !== undefined && options.usedTypo) channels.push("typo");
     return [{
-      hit: { ...hit, score: bucket + signal + (categoryHintBoosted ? 0.05 : 0) },
+      hit: { ...hit, score: bucket + signal + (hinted(hit) ? 0.05 : 0) },
       channels,
       matchedLabels,
-      categoryHintBoosted,
+      categoryHintBoosted: hinted(hit),
     }];
-  });
-  signaled.sort((left, right) => candidateOrder(left.hit, right.hit));
+  }).sort((left, right) => candidateOrder(left.hit, right.hit));
+  if (!options.fill || signaled.length >= MAX_JEV_EVALUATE_COUNT) return signaled;
 
-  const channels: RetrievalChannel[] = [];
-  if (signaled.some((candidate) => candidate.channels.includes("fts"))) channels.push("fts");
-  if (signaled.some((candidate) => candidate.channels.includes("labels"))) channels.push("labels");
-  if (signaled.some((candidate) => candidate.channels.includes("typo"))) channels.push("typo");
-
-  if (!options.fill || signaled.length >= MAX_JEV_CANDIDATES * MAX_JEV_BATCHES) {
-    return { hits: signaled.map((candidate) => candidate.hit), candidates: signaled, channels };
-  }
-
-  const selected = [...signaled];
-  const selectedIds = new Set(selected.map((candidate) => candidate.hit.id));
-  const remaining = eligible
-    .filter((hit) => !selectedIds.has(hit.id))
+  const signaledIds = new Set(signaled.map((candidate) => candidate.hit.id));
+  const fillers = eligible
+    .filter((hit) => !signaledIds.has(hit.id))
     .sort((a, b) =>
-      compareScope(a, b) ||
-      Number(search.hints.categories.includes(canonicalCategory(b.category))) -
-        Number(search.hints.categories.includes(canonicalCategory(a.category))) ||
-      b.importance - a.importance ||
-      b.updated_at - a.updated_at ||
-      a.id.localeCompare(b.id),
-    );
-  const fillCount = MAX_JEV_CANDIDATES * MAX_JEV_BATCHES - selected.length;
-  for (const hit of remaining.slice(0, fillCount)) {
-    selected.push({
+      compareScope(a, b) || Number(hinted(b)) - Number(hinted(a)) || b.importance - a.importance ||
+      b.updated_at - a.updated_at || a.id.localeCompare(b.id))
+    .slice(0, MAX_JEV_EVALUATE_COUNT - signaled.length)
+    .map((hit): SearchCandidate => ({
       hit: { ...hit, score: hit.importance * 0.1 },
       channels: ["fill"],
       matchedLabels: [],
-      categoryHintBoosted: search.hints.categories.includes(canonicalCategory(hit.category)),
-    });
-  }
-  if (selected.length > signaled.length) channels.push("fill");
-  return { hits: selected.map((candidate) => candidate.hit), candidates: selected, channels };
+      categoryHintBoosted: hinted(hit),
+    }));
+  return [...signaled, ...fillers];
 }
 
-export function searchResult(
-  normalized: NormalizedSearch,
-  candidates: SearchHit[],
-  eligibleCount: number,
-  usedFts: boolean,
-  applyBudget: boolean,
-  maxTokens: number,
-  retrieval: Omit<SearchResult["retrieval"], "candidate_count">,
-): SearchResult {
-  const sorted = sortHits(candidates, normalized.sort);
-  const hits = applyBudget ? budgetHits(sorted, normalized.limit, maxTokens) : sorted;
-  return {
-    query: normalized.input.query,
-    hits,
-    total_tokens: hits.reduce((sum, hit) => sum + hit.tokens, 0),
-    budget: { max_hits: normalized.limit, max_tokens: maxTokens },
-    sort: normalized.sort,
-    eligible_count: eligibleCount,
-    used_fts: usedFts,
-    retrieval: { ...retrieval, candidate_count: candidates.length },
-  };
+function matchingHintLabels(hit: SearchHit, hints: NormalizedSearch["hints"]): string[] {
+  return [
+    ...intersectionValues("topic", hit.topics, hints.topics),
+    ...intersectionValues("tag", hit.tags, hints.tags),
+    ...intersectionValues("link", hit.links, hints.links),
+  ];
+}
+
+function intersectionValues(kind: string, values: readonly string[], hints: readonly string[]): string[] {
+  const available = new Set(values);
+  return hints.filter((hint) => available.has(hint)).map((hint) => `${kind}:${hint}`);
 }
 
 export function sortHits<T extends SearchHit>(hits: readonly T[], sort: Required<SearchSort>): T[] {
+  const value = SORT_VALUE[sort.by];
   const direction = sort.order === "asc" ? 1 : -1;
-  const sorted = [...hits].sort((a, b) => {
-    const av = sort.by === "relevance" ? a.score
-      : sort.by === "updated" ? a.updated_at
-      : sort.by === "created" ? a.created_at
-      : a.importance;
-    const bv = sort.by === "relevance" ? b.score
-      : sort.by === "updated" ? b.updated_at
-      : sort.by === "created" ? b.created_at
-      : b.importance;
-    return direction * (av - bv) || compareScope(a, b) || b.updated_at - a.updated_at || a.id.localeCompare(b.id);
-  });
+  const sorted = [...hits].sort((a, b) =>
+    direction * (value(a) - value(b)) || compareScope(a, b) || b.updated_at - a.updated_at || a.id.localeCompare(b.id));
   return sort.by === "relevance" ? applySubjectPrecedence(sorted) : sorted;
 }
 
+/** Takes hits in order until `limit`, skipping any hit that would push the total past `maxTokens`. */
 export function budgetHits<T extends SearchHit>(hits: readonly T[], limit: number, maxTokens: number): T[] {
   const selected: T[] = [];
   let tokens = 0;
@@ -550,32 +417,9 @@ export function budgetHits<T extends SearchHit>(hits: readonly T[], limit: numbe
   return selected;
 }
 
-function round(value: number): number {
+/** Scores are reported to three decimals. */
+export function round(value: number): number {
   return Math.round(value * 1000) / 1000;
-}
-
-function lexicalCoverage(queryTerms: readonly string[], row: MemoryRow): number {
-  if (queryTerms.length === 0) return 1;
-  const searchable = keywords(
-    [row.content, row.subject, row.topics, row.tags, row.links].filter(Boolean).join(" "),
-  );
-  const available = new Set(searchable);
-  const matched = queryTerms.filter((term) => available.has(term)).length;
-  return matched / queryTerms.length;
-}
-
-export function matchingHintLabels(hit: SearchHit, hints: NormalizedSearch["hints"]): string[] {
-  return [
-    ...intersectionValues("topic", hit.topics, hints.topics),
-    ...intersectionValues("tag", hit.tags, hints.tags),
-    ...intersectionValues("link", hit.links, hints.links),
-  ];
-}
-
-function intersectionValues(kind: string, values: readonly string[], hints: readonly string[]): string[] {
-  if (values.length === 0 || hints.length === 0) return [];
-  const available = new Set(values.map(normalizeLabel));
-  return hints.filter((hint) => available.has(hint)).map((hint) => `${kind}:${hint}`);
 }
 
 function candidateOrder(a: SearchHit, b: SearchHit): number {
@@ -583,17 +427,16 @@ function candidateOrder(a: SearchHit, b: SearchHit): number {
     b.updated_at - a.updated_at || a.id.localeCompare(b.id);
 }
 
+/** Among hits sharing a subject, project beats global and newer beats older, keeping the group's slots. */
 function applySubjectPrecedence<T extends SearchHit>(hits: T[]): T[] {
   const indexesBySubject = new Map<string, number[]>();
   for (const [index, hit] of hits.entries()) {
-    if (!hit.subject) continue;
-    const subject = normalizeLabel(hit.subject);
+    const subject = normalizeLabel(hit.subject ?? "");
     if (subject.length === 0) continue;
     const indexes = indexesBySubject.get(subject) ?? [];
     indexes.push(index);
     indexesBySubject.set(subject, indexes);
   }
-
   const ordered = [...hits];
   for (const indexes of indexesBySubject.values()) {
     if (indexes.length < 2) continue;

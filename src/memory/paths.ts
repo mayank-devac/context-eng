@@ -3,8 +3,8 @@ import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const HOME_ENV = "CONTEXT_ENG_HOME";
-export const PROJECT_ENV = "CONTEXT_ENG_PROJECT";
+const HOME_ENV = "CONTEXT_ENG_HOME";
+const PROJECT_ENV = "CONTEXT_ENG_PROJECT";
 
 export function contextHome(): string {
   const override = process.env[HOME_ENV];
@@ -18,6 +18,7 @@ export function resolveProjectPath(explicit?: string): string {
   try {
     return realpathSync(abs);
   } catch {
+    // Unresolvable (missing, not a folder, no access): keep the path; callers check it is a directory.
     return abs;
   }
 }
@@ -45,35 +46,15 @@ function safeSlug(value: string): string {
   );
 }
 
-export interface GlobalLayout {
-  home: string;
-  /** Legacy v1 files retained as migration sources and recovery copies. */
-  globalDb: string;
-  globalDir: string;
-  globalCatalogDb: string;
-  globalCategoriesDir: string;
-  globalMapMd: string;
-  globalMapJson: string;
-}
+export type GlobalLayout = ReturnType<typeof globalLayoutFor>;
+export type Layout = ReturnType<typeof layoutFor>;
 
-export interface Layout extends GlobalLayout {
-  projectPath: string;
-  projectKey: string;
-  /** Legacy v1 project file retained as a migration source and recovery copy. */
-  projectDb: string;
-  projectDir: string;
-  projectCatalogDb: string;
-  projectCategoriesDir: string;
-  projectMapMd: string;
-  projectMapJson: string;
-}
-
-export function globalLayoutFor(home = contextHome()): GlobalLayout {
+export function globalLayoutFor(home = contextHome()) {
   const globalDir = path.join(home, "global");
   return {
     home,
+    /** Legacy v1 file, kept as a migration source and recovery copy. */
     globalDb: path.join(home, "global.db"),
-    globalDir,
     globalCatalogDb: path.join(globalDir, "catalog.db"),
     globalCategoriesDir: path.join(globalDir, "categories"),
     globalMapMd: path.join(home, "map.md"),
@@ -81,14 +62,14 @@ export function globalLayoutFor(home = contextHome()): GlobalLayout {
   };
 }
 
-export function layoutFor(projectPath: string, home = contextHome()): Layout {
+export function layoutFor(projectPath: string, home = contextHome()) {
   const key = projectKey(projectPath);
   const projectDir = path.join(home, "projects", key);
-  const global = globalLayoutFor(home);
   return {
-    ...global,
+    ...globalLayoutFor(home),
     projectPath,
     projectKey: key,
+    /** Legacy v1 file, kept as a migration source and recovery copy. */
     projectDb: path.join(projectDir, "memory.db"),
     projectDir,
     projectCatalogDb: path.join(projectDir, "catalog.db"),

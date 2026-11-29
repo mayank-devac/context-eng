@@ -1,13 +1,7 @@
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { STAGING, type Category, type Scope } from "./categories.js";
-import type { Db } from "./db.js";
+import { writeConfigAtomically } from "../lib/fs.js";
+import { STAGING, type Category, type Scope, type ScopeOwner } from "./categories.js";
+import type { CategoryRecord, Db } from "./db.js";
 import { keywords, parseLabels } from "./text.js";
-
-export interface CategoryDbSource {
-  category: string;
-  db: Db;
-}
 
 export interface MapCollection {
   name: string;
@@ -43,7 +37,7 @@ const KEYWORDS_PER_COLLECTION = 8;
 const TOP_KEYWORDS = 12;
 const LINES_PER_COLLECTION = 12;
 
-interface KeywordRow {
+interface MapRow {
   id: string;
   category: string;
   content: string;
@@ -55,7 +49,7 @@ interface KeywordRow {
   created_at: number;
 }
 
-function topKeywords(rows: readonly KeywordRow[], limit: number): string[] {
+function topKeywords(rows: readonly MapRow[], limit: number): string[] {
   const freq = new Map<string, number>();
   for (const row of rows) {
     for (const value of [row.subject, row.topics, row.tags, row.links]) {
@@ -69,52 +63,43 @@ function topKeywords(rows: readonly KeywordRow[], limit: number): string[] {
     .map(([word]) => word);
 }
 
-export function buildIndex(
-  sources: readonly CategoryDbSource[],
-  scope: Scope,
-  meta: { projectKey?: string; projectPath?: string } = {},
-): MapIndex {
-  const rowsByCategory = new Map<string, KeywordRow[]>();
-  for (const source of sources) {
-    const rows = source.db
+/** `sources` are the scope's category databases, each with its catalog record. */
+export function buildIndex(sources: ReadonlyArray<{ record: CategoryRecord; db: Db }>, owner: ScopeOwner): MapIndex {
+  const collections: MapCollection[] = [];
+  const counts: Record<string, number> = {};
+  const promoted: MapRow[] = [];
+  const staged: MapRow[] = [];
+  const byName = sources.map(({ record, db }) => ({ category: record.display_name, db }));
+  for (const { category, db } of byName.sort((a, b) => a.category.localeCompare(b.category))) {
+    const rows = db
       .prepare(
         `SELECT id, category, content, subject, topics, tags, links,
                 CASE WHEN chat_id = ? THEN 1 ELSE 0 END AS staged, created_at
          FROM memories WHERE active = 1 ORDER BY created_at DESC`,
       )
-      .all(STAGING) as KeywordRow[];
-    rowsByCategory.set(source.category, rows);
-  }
-
-  const allRows = [...rowsByCategory.values()].flat();
-  const promoted = allRows.filter((row) => row.staged === 0);
-  const staged = allRows.filter((row) => row.staged === 1);
-  const collections: MapCollection[] = [];
-  const counts: Record<string, number> = {};
-
-  for (const source of [...sources].sort((a, b) => a.category.localeCompare(b.category))) {
-    const rows = rowsByCategory.get(source.category) ?? [];
+      .all(STAGING) as MapRow[];
     const visible = rows.filter((row) => row.staged === 0);
+    promoted.push(...visible);
+    staged.push(...rows.filter((row) => row.staged === 1));
+    counts[category] = visible.length;
     const lineRows = visible.slice(0, LINES_PER_COLLECTION);
-    const stagingCount = rows.length - visible.length;
-    counts[source.category] = visible.length;
     collections.push({
-      name: source.category,
-      category: source.category,
+      name: category,
+      category,
       count: visible.length,
-      staging_count: stagingCount,
+      staging_count: rows.length - visible.length,
       keywords: topKeywords(visible, KEYWORDS_PER_COLLECTION),
       lines: lineRows.map((row) => row.content),
       lines_ids: lineRows.map((row) => row.id),
     });
   }
   counts[STAGING] = staged.length;
-  const stagingLineRows = [...staged]
+  const stagingLineRows = staged
     .sort((left, right) => right.created_at - left.created_at || left.id.localeCompare(right.id))
     .slice(0, LINES_PER_COLLECTION);
 
-  const index: MapIndex = {
-    scope,
+  return {
+    scope: owner.scope,
     generatedAt: new Date().toISOString(),
     collections,
     staging: {
@@ -127,13 +112,11 @@ export function buildIndex(
     },
     counts,
     top_keywords: topKeywords(promoted, TOP_KEYWORDS),
+    ...(owner.scope === "project" ? { projectKey: owner.projectKey, projectPath: owner.projectPath } : {}),
   };
-  if (meta.projectKey) index.projectKey = meta.projectKey;
-  if (meta.projectPath) index.projectPath = meta.projectPath;
-  return index;
 }
 
-export function renderMarkdown(index: MapIndex): string {
+function renderMarkdown(index: MapIndex): string {
   const lines: string[] = [`- ${index.scope}`];
   if (index.collections.length === 0) lines.push("  - (empty)");
   for (const collection of index.collections) {
@@ -148,14 +131,7 @@ export function renderMarkdown(index: MapIndex): string {
   return lines.join("\n") + "\n";
 }
 
-function writeAtomic(file: string, data: string): void {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, data, "utf8");
-  renameSync(tmp, file);
-}
-
 export function writeMapFiles(index: MapIndex, mdFile: string, jsonFile: string): void {
-  writeAtomic(mdFile, renderMarkdown(index));
-  writeAtomic(jsonFile, JSON.stringify(index, null, 2) + "\n");
+  writeConfigAtomically(mdFile, renderMarkdown(index));
+  writeConfigAtomically(jsonFile, JSON.stringify(index, null, 2) + "\n");
 }

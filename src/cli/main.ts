@@ -579,7 +579,7 @@ export async function main(): Promise<void> {
     if (projectPath !== undefined && (!existsSync(projectPath) || !statSync(projectPath).isDirectory())) {
       throw new Error(`project path must be an existing directory: ${projectPath}`);
     }
-    const engine = new Engine(projectPath === undefined ? { deferProject: true } : { projectPath });
+    const engine = new Engine(projectPath === undefined ? {} : { projectPath });
     try {
       const evaluator = values.local ? undefined : await loadTypeSafeEvaluator();
       const outcome = await retrieveMemories(engine, { query: values.query, filters: { scope }, limit }, evaluator);
@@ -596,10 +596,7 @@ export async function main(): Promise<void> {
 
   if (command === "mcp") {
     const evaluator = await loadTypeSafeEvaluator();
-    const engine = new Engine({
-      ...engineOpts(values.project),
-      deferProject: values.project === undefined,
-    });
+    const engine = new Engine(engineOpts(values.project));
     await runStdio(engine, evaluator);
     return;
   }
