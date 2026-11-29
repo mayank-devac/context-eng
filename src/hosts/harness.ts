@@ -1,5 +1,6 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { parse as parseToml, TomlError } from "smol-toml";
 import { PACKAGE_NAME } from "../constants/strings.js";
 import { assertNever, errorMessage } from "../lib/errors.js";
 import { readOptional, writeConfigAtomically } from "../lib/fs.js";
@@ -121,22 +122,106 @@ function codexSection(lines: readonly string[]): { start: number; end: number } 
   return { start, end: end === -1 ? lines.length : end };
 }
 
-/** The body lines of the Codex server table, or undefined when there is none. */
-export function codexServerLines(text: string): string[] | undefined {
-  const lines = text.split("\n");
-  const section = codexSection(lines);
-  return section === undefined ? undefined : lines.slice(section.start + 1, section.end);
+/**
+ * Codex's context-eng server as Codex reads it. Parsing handles every TOML spelling (multi-line
+ * arrays, literal strings, \U escapes); writes stay line-based to keep the user's comments.
+ */
+export type CodexServerRead =
+  | { kind: "absent" }
+  /** inPlace: init's line-based writer can find the table (not an inline table or dotted keys). */
+  /** settings: every key besides command and args (env, startup_timeout_sec, tools, ...). */
+  | { kind: "found"; command: string; args: string[]; settings: Record<string, unknown>; inPlace: boolean }
+  | { kind: "unreadable"; reason: string };
+
+export function readCodexServer(text: string): CodexServerRead {
+  let root: Record<string, unknown>;
+  try {
+    root = parseToml(text);
+  } catch (error) {
+    // Line and column only: the parser's message quotes the file, which can hold env secrets.
+    return { kind: "unreadable", reason: error instanceof TomlError ? `invalid TOML at line ${error.line}` : "invalid TOML" };
+  }
+  const servers = root.mcp_servers;
+  const entry = plainObject(servers) ? servers[PACKAGE_NAME] : undefined;
+  if (entry === undefined) return { kind: "absent" };
+  if (!plainObject(entry)) return { kind: "unreadable", reason: `mcp_servers.${PACKAGE_NAME} is not a table` };
+  const { command, args = [], ...settings } = entry;
+  if (typeof command !== "string") return { kind: "unreadable", reason: "command is not a string" };
+  if (!Array.isArray(args) || !args.every((arg): arg is string => typeof arg === "string")) {
+    return { kind: "unreadable", reason: "args is not a list of strings" };
+  }
+  return { kind: "found", command, args, settings, inPlace: codexSection(text.split("\n")) !== undefined };
 }
 
+/**
+ * Replaces only `command` and `args` in our table. Every other line in it stays: env (which can
+ * point CONTEXT_ENG_HOME elsewhere), startup_timeout_sec, comments.
+ */
 export function upsertCodexServer(existing: string, body: readonly string[]): string {
-  const block = ["[mcp_servers.context-eng]", ...body];
+  const header = "[mcp_servers.context-eng]";
   const source = existing.replace(/\s+$/, "");
-  if (source === "") return `${block.join("\n")}\n`;
+  if (source === "") return `${[header, ...body].join("\n")}\n`;
   const lines = source.split("\n");
   const section = codexSection(lines);
-  if (section === undefined) return `${source}\n\n${block.join("\n")}\n`;
-  const next = [...lines.slice(0, section.start), ...block, ...lines.slice(section.end)];
+  if (section === undefined) return `${source}\n\n${[header, ...body].join("\n")}\n`;
+  const kept = withoutLaunchKeys(lines.slice(section.start + 1, section.end));
+  const next = [...lines.slice(0, section.start), header, ...body, ...kept, ...lines.slice(section.end)];
   return `${next.join("\n").replace(/\n{3,}/g, "\n\n")}\n`;
+}
+
+const LAUNCH_KEY = /^\s*(?:command|args|"command"|"args"|'command'|'args')\s*=/;
+
+/** Where a TOML value scan stands at the end of a line. */
+type ValueScan =
+  | { kind: "complete" }
+  | { kind: "array"; depth: number }
+  | { kind: "multilineString"; quote: '"""' | "'''"; depth: number };
+
+/** Table body lines minus `command` and `args`, including values that span lines. */
+function withoutLaunchKeys(body: readonly string[]): string[] {
+  const kept: string[] = [];
+  let scan: ValueScan = { kind: "complete" };
+  for (const line of body) {
+    if (scan.kind !== "complete") {
+      scan = scanValue(line, scan);
+    } else if (LAUNCH_KEY.test(line)) {
+      scan = scanValue(line.slice(line.indexOf("=") + 1), { kind: "array", depth: 0 });
+    } else {
+      kept.push(line);
+    }
+  }
+  return kept;
+}
+
+/** Tracks open brackets and multi-line strings through one line, skipping strings and comments. */
+function scanValue(text: string, start: Exclude<ValueScan, { kind: "complete" }>): ValueScan {
+  let depth = start.depth;
+  let quote = start.kind === "multilineString" ? start.quote : undefined;
+  for (let index = 0; index < text.length; index += 1) {
+    if (quote !== undefined) {
+      if (quote === '"""' && text[index] === "\\") { index += 1; continue; }
+      if (text.startsWith(quote, index)) { index += 2; quote = undefined; }
+      continue;
+    }
+    const char = text[index];
+    if (text.startsWith('"""', index) || text.startsWith("'''", index)) { quote = text.slice(index, index + 3) as '"""' | "'''"; index += 2; }
+    else if (char === '"') index = closingQuote(text, index, '"');
+    else if (char === "'") index = closingQuote(text, index, "'");
+    else if (char === "#") break;
+    else if (char === "[") depth += 1;
+    else if (char === "]") depth -= 1;
+  }
+  if (quote !== undefined) return { kind: "multilineString", quote, depth };
+  return depth > 0 ? { kind: "array", depth } : { kind: "complete" };
+}
+
+/** Index of the quote that closes a one-line string opened at `open` (basic strings allow escapes). */
+function closingQuote(text: string, open: number, quote: '"' | "'"): number {
+  for (let index = open + 1; index < text.length; index += 1) {
+    if (quote === '"' && text[index] === "\\") index += 1;
+    else if (text[index] === quote) return index;
+  }
+  return text.length;
 }
 
 /** What init found in a host config: our exact entry, nothing, or a different entry it must ask before replacing. */
@@ -152,9 +237,31 @@ function jsonPlan(file: string, server: JsonObject): McpPlan {
 function codexPlan(file: string, launch: McpLaunch): McpPlan {
   const text = readOptional(file) ?? "";
   const body = [`command = ${JSON.stringify(launch.command)}`, `args = [${launch.args.map((arg) => JSON.stringify(arg)).join(", ")}]`];
-  const current = codexServerLines(text)?.map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
-  if (current?.length === body.length && body.every((line) => current.includes(line))) return { file, entry: "same" };
-  return { file, entry: current === undefined ? "missing" : "different", next: upsertCodexServer(text, body) };
+  const current = readCodexServer(text);
+  switch (current.kind) {
+    case "absent":
+      return { file, entry: "missing", next: upsertCodexServer(text, body) };
+    case "unreadable":
+      // Writing into a file Codex cannot load either would only hide the problem.
+      throw new Error(`${current.reason}; fix the file, then rerun init`);
+    case "found":
+      if (current.command === launch.command && isDeepStrictEqual(current.args, launch.args)) return { file, entry: "same" };
+      // Appending a [mcp_servers.context-eng] table next to an inline table or dotted keys would define it twice.
+      if (!current.inPlace) throw new Error(`${PACKAGE_NAME} is set as an inline table or dotted keys; replace it by hand with:\n${body.join("\n")}`);
+      return { file, entry: "different", next: verifiedCodexRewrite(text, body, launch, current.settings) };
+    default:
+      return assertNever(current);
+  }
+}
+
+/** The line-based rewrite, checked by parsing it back: a wrong guess must never reach the file. */
+function verifiedCodexRewrite(text: string, body: readonly string[], launch: McpLaunch, settings: Record<string, unknown>): string {
+  const next = upsertCodexServer(text, body);
+  const after = readCodexServer(next);
+  const intact = after.kind === "found" && after.command === launch.command
+    && isDeepStrictEqual(after.args, launch.args) && isDeepStrictEqual(after.settings, settings);
+  if (!intact) throw new Error(`could not update ${PACKAGE_NAME} in place without changing its other settings; set it by hand to:\n${body.join("\n")}`);
+  return next;
 }
 
 function opencodePlan(file: string, launch: McpLaunch): McpPlan {

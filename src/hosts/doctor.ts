@@ -4,7 +4,7 @@ import { MARKER_START, PACKAGE_NAME } from "../constants/strings.js";
 import { assertNever, errorMessage } from "../lib/errors.js";
 import { readOptional } from "../lib/fs.js";
 import { plainObject } from "../lib/json-config.js";
-import { codexServerLines, mcpServerEntry, opencodeServerEntry, unwrapCmd, usesPackageRunner } from "./harness.js";
+import { mcpServerEntry, opencodeServerEntry, readCodexServer, unwrapCmd, usesPackageRunner } from "./harness.js";
 import { HOST_IDS, HOST_SPECS, type HostId, opencodeConfigDir, opencodeConfigFiles } from "./specs.js";
 
 // `context-eng doctor`: a read-only check of every place that launches context-eng
@@ -64,22 +64,13 @@ function jsonServer(file: string, text: string, exists: Exists): DoctorFinding[]
 }
 
 function codexServer(file: string, text: string, exists: Exists): DoctorFinding[] {
-  const lines = codexServerLines(text);
-  if (lines === undefined) return [];
-  let command = "";
-  let args: string[] = [];
-  for (const line of lines) {
-    const commandMatch = /^\s*command\s*=\s*"((?:[^"\\]|\\.)*)"/.exec(line);
-    const argsMatch = /^\s*args\s*=\s*(\[.*\])\s*$/.exec(line);
-    // TOML strings and arrays are close to JSON but not the same (\U escapes, literal strings).
-    try {
-      if (commandMatch?.[1] !== undefined) command = JSON.parse(`"${commandMatch[1]}"`) as string;
-      if (argsMatch?.[1] !== undefined) args = (JSON.parse(argsMatch[1]) as unknown[]).map(String);
-    } catch {
-      return [serverFinding(file, "warn", `could not read ${argsMatch ? "args" : "command"}; check it by hand`)];
-    }
+  const server = readCodexServer(text);
+  switch (server.kind) {
+    case "absent": return [];
+    case "unreadable": return [serverFinding(file, "warn", `could not read it (${server.reason}); check it by hand`)];
+    case "found": return [checkLaunch(file, SERVER, [server.command, ...server.args], exists)];
+    default: return assertNever(server);
   }
-  return [checkLaunch(file, SERVER, [command, ...args], exists)];
 }
 
 /** One OpenCode config file, read once for both the server check and the instructions check. */

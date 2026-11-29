@@ -128,6 +128,18 @@ describe("prompt recall hooks", () => {
     expect(overridden).not.toContain("client certificates");
   });
 
+  it("does not create project storage for a folder with no memories", async () => {
+    const engine = new Engine({ home });
+    try {
+      engine.create({ scope: "global", category: "instruction", content: "Login errors must explain the next step." });
+    } finally {
+      engine.close();
+    }
+    const output = await recallHook(event("Fix login errors"), { harness: "claude", mode: "automatic", home, local: true });
+    expect(output).toContain("explain the next step");
+    expect(existsSync(path.join(home, "projects"))).toBe(false);
+  });
+
   it("shows manual usage and empty results while keeping automatic empty results quiet", async () => {
     expect(context(await recallHook(event("/recall"), { harness: "claude", mode: "manual", home })).status).toBe("usage");
     expect(existsSync(home)).toBe(false);

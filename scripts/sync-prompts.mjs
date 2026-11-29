@@ -30,6 +30,7 @@ const RECALL = [
   "system_prompts/recall/opencode/recall.md",
   "plugins/context-eng/skills/recall/SKILL.md",
   ".agents/skills/recall/SKILL.md",
+  ".claude/skills/recall/SKILL.md",
 ];
 
 /** Every set of files that must share text. `part` is the default for files that give none. */
@@ -55,6 +56,7 @@ export const GROUPS = [
       { path: "system_prompts/postsession.md", part: "whole" },
       { path: "plugins/context-eng/skills/postsession/SKILL.md", part: { region: "postsession" } },
       { path: ".agents/skills/postsession/SKILL.md", part: { region: "postsession" } },
+      { path: ".claude/skills/postsession/SKILL.md", part: { region: "postsession" } },
     ],
   },
   {

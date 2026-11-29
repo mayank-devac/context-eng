@@ -535,8 +535,8 @@ The same prompt text lives in several files, one per host. `scripts/sync-prompts
 | Shared text | Files |
 |---|---|
 | Instructions block (`<!-- context-eng:start -->` … `end`) | `system_prompts/AGENTS.md` (what `init` writes), `system_prompts/CLAUDE.md`, root `AGENTS.md` and `CLAUDE.md`, `.cursor/rules/context-eng-memory.mdc`, `plugins/context-eng/rules/AGENTS.md` and `context-eng.mdc` |
-| Recall (`<!-- sync:recall-intro -->`, `<!-- sync:recall-show -->` regions) | `system_prompts/recall/{claude,codex}/SKILL.md`, `system_prompts/recall/opencode/recall.md`, the plugin's and `.agents/` recall skills |
-| Postsession instructions | `system_prompts/postsession.md` and the `<!-- sync:postsession -->` region of the plugin's and `.agents/` postsession skills |
+| Recall (`<!-- sync:recall-intro -->`, `<!-- sync:recall-show -->` regions) | `system_prompts/recall/{claude,codex}/SKILL.md`, `system_prompts/recall/opencode/recall.md`, the plugin's, `.agents/` and `.claude/` recall skills |
+| Postsession instructions | `system_prompts/postsession.md` and the `<!-- sync:postsession -->` region of the plugin's, `.agents/` and `.claude/` postsession skills |
 | Postsession host templates | the bodies of `system_prompts/postsession/{claude,codex,opencode}/` |
 | Memory tool contract | `system_prompts/rules.md` and the plugin's `skills/context-memory/references/rules.md` |
 | Memory skill | `.agent/SKILL.md` and the plugin's `skills/context-memory/SKILL.md` |

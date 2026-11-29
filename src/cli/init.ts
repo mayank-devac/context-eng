@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
-import { errorMessage } from "../lib/errors.js";
+import { assertNever, errorMessage } from "../lib/errors.js";
 import { formatHostReport, installHosts, type DurableRuntime } from "../hosts/harness.js";
 import { promptHarnessChoice } from "../hosts/host-menu.js";
 import {
@@ -218,16 +218,17 @@ export async function runInitHooks(command: InitHooksCommand): Promise<void> {
   const hosts = command.hosts ?? (enabled ? await installedSetupHosts(home, command.yes) : SETUP_HOSTS);
   if (!hosts.length) throw new Error("No hook host selected. Use --harness claude, codex, or opencode.");
 
-  for (const id of hosts) {
-    const where = { scope, home, projectPath };
-    const files = hasPromptHooks(id) ? installPromptHook(id, setup, where, command.local) : installOpencodeCommand({ ...where, name: setup.kind, enabled });
-    console.log(`${id} ${setup.kind}: ${modeLabel(id, setup)}${files.length ? "" : " (unchanged)"}${commandNote(id, setup)}`);
-    for (const file of files) console.log(`  ${file}`);
-    if (!hasPromptHooks(id) && setup.kind === "recall" && enabled && command.local) {
+  const where = { scope, home, projectPath };
+  const outcomes = hosts.map((id) => installHookHost(id, setup, enabled, where, command.local));
+  for (const outcome of outcomes) {
+    for (const line of describeHookOutcome(outcome, setup)) console.log(line);
+    if (outcome.status !== "failed" && !hasPromptHooks(outcome.id) && setup.kind === "recall" && enabled && command.local) {
       console.log("  --local does not apply to OpenCode; its /recall uses the context-eng MCP server.");
     }
   }
-  if (!enabled) return;
+  // Each host's install rolls back its own files, so a failure leaves the other hosts' changes in place.
+  if (outcomes.some((outcome) => outcome.status === "failed")) process.exitCode = 1;
+  if (!enabled || outcomes.every((outcome) => outcome.status === "failed")) return;
   console.log(setup.kind === "recall"
     ? "Restart the selected host. In Codex, review and trust the hook using /hooks."
     : "Restart the selected host to load the postsession skill or command and reload any removed Stop hook.");
@@ -239,6 +240,39 @@ export async function runInitHooks(command: InitHooksCommand): Promise<void> {
 async function installedSetupHosts(home: string, yes: boolean): Promise<SetupHost[]> {
   const installed = setupHosts(installedIds(detectHosts({ home, hasCommand: pathHasCommand })));
   return initMode(yes) === "ask" ? setupHosts(await promptHarnessChoice(installed)) : installed;
+}
+
+/** One host's hook setup. A conflict in one host must not stop the hosts after it. */
+type HookOutcome = { id: SetupHost } & (
+  | { status: "changed"; files: string[] }
+  | { status: "unchanged" }
+  | { status: "failed"; error: string }
+);
+
+function installHookHost(
+  id: SetupHost,
+  setup: HookSetup,
+  enabled: boolean,
+  where: { scope: InstallScope; home: string; projectPath: string },
+  local: boolean,
+): HookOutcome {
+  try {
+    const files = hasPromptHooks(id) ? installPromptHook(id, setup, where, local) : installOpencodeCommand({ ...where, name: setup.kind, enabled });
+    return files.length ? { id, status: "changed", files } : { id, status: "unchanged" };
+  } catch (error) {
+    return { id, status: "failed", error: errorMessage(error) };
+  }
+}
+
+function describeHookOutcome(outcome: HookOutcome, setup: HookSetup): string[] {
+  const { id } = outcome;
+  const head = `${id} ${setup.kind}: ${modeLabel(id, setup)}`;
+  switch (outcome.status) {
+    case "changed": return [`${head}${commandNote(id, setup)}`, ...outcome.files.map((file) => `  ${file}`)];
+    case "unchanged": return [`${head} (unchanged)${commandNote(id, setup)}`];
+    case "failed": return [`${id} ${setup.kind}: failed: ${outcome.error}`];
+    default: return assertNever(outcome);
+  }
 }
 
 function installPromptHook(

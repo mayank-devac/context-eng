@@ -9,7 +9,7 @@ import { upsertMarkedBlock } from "../../src/cli/pointers.js";
 import {
   MARKER_END, MARKER_START, POSTSESSION_OWNER, POSTSESSION_OWNER_FLAG, RECALL_OWNER, RECALL_OWNER_FLAG,
 } from "../../src/constants/strings.js";
-import { codexServerLines, upsertCodexServer, upsertMcpJson, upsertOpencodeJson } from "../../src/hosts/harness.js";
+import { upsertCodexServer, upsertMcpJson, upsertOpencodeJson } from "../../src/hosts/harness.js";
 import { installRecallHooks, mergeCommandHookConfig } from "../../src/hosts/hook-install.js";
 import { installOpencodeCommand } from "../../src/hosts/opencode.js";
 import type { FileOps } from "../../src/hosts/owned-files.js";
@@ -209,19 +209,21 @@ describe("invariant 10: config edits keep unrelated keys", () => {
     const table = fc.tuple(name, fc.array(fc.tuple(name, name), { maxLength: 2 }))
       .map(([title, keys]) => [`[${title}]`, ...keys.map(([key, value]) => `${key} = "${value}"`)]);
     const body = ['command = "node"', 'args = ["cli-entry.js", "mcp"]'];
-    const outsideOurs = (text: string) => {
+    const split = (text: string) => {
       const lines = text.split("\n").filter((line) => line !== "");
       const start = lines.indexOf("[mcp_servers.context-eng]");
-      if (start === -1) return lines;
-      const end = lines.findIndex((line, index) => index > start && line.startsWith("["));
-      return [...lines.slice(0, start), ...(end === -1 ? [] : lines.slice(end))];
+      if (start === -1) return { ours: undefined, outside: lines };
+      const found = lines.findIndex((line, index) => index > start && line.startsWith("["));
+      const end = found === -1 ? lines.length : found;
+      return { ours: lines.slice(start + 1, end), outside: [...lines.slice(0, start), ...lines.slice(end)] };
     };
+    const outsideOurs = (text: string) => split(text).outside;
     fc.assert(fc.property(fc.array(table, { maxLength: 4 }), fc.option(fc.nat(4), { nil: undefined }), (tables, oursAt) => {
       const sections = [...tables];
       if (oursAt !== undefined) sections.splice(oursAt, 0, ["[mcp_servers.context-eng]", 'command = "old"']);
       const input = sections.map((lines) => lines.join("\n")).join("\n\n");
       const next = upsertCodexServer(input, body);
-      expect(codexServerLines(next)?.filter((line) => line !== "")).toEqual(body);
+      expect(split(next).ours).toEqual(body);
       expect(outsideOurs(next)).toEqual(outsideOurs(input));
     }));
   });

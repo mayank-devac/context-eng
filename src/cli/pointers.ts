@@ -18,7 +18,7 @@ description: Use context-eng MCP memory tools for local project memory.
 alwaysApply: true
 ---
 `;
-const FRONTMATTER = /^---\n[\s\S]*?\n---\n/;
+const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n/;
 
 /** The instructions block from system_prompts/AGENTS.md, with MCP tool names. */
 export function agentPointerBlock(): string {

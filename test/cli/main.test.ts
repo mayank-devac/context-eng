@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 // A command file without "#!" is read by sh as a shell script. Our usage text
 // has lines like "context-eng mcp ...", so sh would start copies of itself.
@@ -24,7 +24,7 @@ describe("bin safety", () => {
   });
 });
 import { parseCommand } from "../../src/cli/commands.js";
-import { promptHookSetup } from "../../src/cli/init.js";
+import { promptHookSetup, runInitHooks } from "../../src/cli/init.js";
 import {
   agentPointerBlock,
   updateExistingPointer,
@@ -278,6 +278,19 @@ describe("project rule files", () => {
     rmSync(project, { recursive: true, force: true });
   });
 
+  it("keeps a CRLF Cursor rule's own frontmatter instead of adding a second block", () => {
+    const project = tempDir("project");
+    const file = path.join(project, ".cursor", "rules", "context-eng.mdc");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "---\r\ndescription: mine\r\nglobs: src/**\r\nalwaysApply: false\r\n---\r\nMy notes.\r\n");
+    writePointers(["cursor"], BLOCK, { scope: "project", project, home: project });
+    const text = readFileSync(file, "utf8");
+    expect(text.match(/^---\r?$/gm)).toHaveLength(2);
+    expect(text).toContain("globs: src/**");
+    expect(text).toContain("My notes.");
+    rmSync(project, { recursive: true, force: true });
+  });
+
   it("upserts the Claude Code rule without Cursor frontmatter", () => {
     const project = tempDir("project");
     const [file] = writePointers(["claude"], BLOCK, { scope: "project", project, home: project });
@@ -290,5 +303,36 @@ describe("project rule files", () => {
     expect(next).toContain("memory_search");
     expect(markers(next)).toBe(1);
     rmSync(project, { recursive: true, force: true });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("init --recall across hosts", () => {
+  it("sets up the other hosts and exits 1 when one host refuses", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "ce-init-hooks-"));
+    const home = path.join(root, "home");
+    const project = path.join(root, "project");
+    mkdirSync(project, { recursive: true });
+    const userSkill = path.join(home, ".claude", "skills", "recall", "SKILL.md");
+    mkdirSync(path.dirname(userSkill), { recursive: true });
+    writeFileSync(userSkill, "my own recall skill\n");
+    const savedHome = process.env.HOME;
+    const savedExitCode = process.exitCode;
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: string) => { lines.push(line); });
+    process.env.HOME = home;
+    try {
+      const command = parseCommand(["init", "--recall", "manual", "--claude-only", "--codex-only", "--project", project]);
+      if (command.name !== "init-hooks") throw new Error(`parsed as ${command.name}`);
+      await runInitHooks(command);
+      expect(process.exitCode).toBe(1);
+      expect(lines.join("\n")).toMatch(/claude recall: failed: A different recall skill owns/);
+      expect(existsSync(path.join(home, ".agents", "skills", "recall", "SKILL.md"))).toBe(true);
+      expect(readFileSync(userSkill, "utf8")).toBe("my own recall skill\n");
+    } finally {
+      log.mockRestore();
+      process.env.HOME = savedHome;
+      process.exitCode = savedExitCode;
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

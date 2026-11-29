@@ -93,16 +93,29 @@ describe("doctor", () => {
     expect(formatDoctor(findings)).toContain("3 problem(s) found.");
   });
 
-  it("asks for a hand check when a Codex TOML string is not JSON, instead of calling the TOML file invalid JSON", () => {
+  it("reads every TOML spelling of the Codex server: multi-line args, literal strings, \\U escapes", () => {
     const home = tempDir();
     mkdirSync(path.join(home, ".codex"));
     writeFileSync(path.join(home, ".codex", "config.toml"), [
       "[mcp_servers.context-eng]",
-      String.raw`command = "C:\U0001F600\node.exe"`,
+      String.raw`command = "/opt/\U0001F600/node"`,
+      "args = [",
+      "  '/opt/lib/cli-entry.js', # the installed entry",
+      '  "mcp",',
+      "]",
     ].join("\n"));
     const findings = runDoctor({ home, projectPath: tempDir(), exists: () => true });
     expect(findings.filter((item) => item.file.endsWith("config.toml")).map((item) => [item.level, item.message]))
-      .toEqual([["warn", "could not read command; check it by hand"]]);
+      .toEqual([["ok", "/opt/\u{1F600}/node /opt/lib/cli-entry.js mcp"]]);
+  });
+
+  it("asks for a hand check when config.toml is not valid TOML, instead of calling it invalid JSON", () => {
+    const home = tempDir();
+    mkdirSync(path.join(home, ".codex"));
+    writeFileSync(path.join(home, ".codex", "config.toml"), ["[mcp_servers.context-eng]", 'command = "unterminated'].join("\n"));
+    const findings = runDoctor({ home, projectPath: tempDir(), exists: () => true });
+    expect(findings.filter((item) => item.file.endsWith("config.toml")).map((item) => [item.level, item.message]))
+      .toEqual([["warn", "could not read it (invalid TOML at line 2); check it by hand"]]);
   });
 
   it("reads OpenCode servers in both config shapes, with or without JSONC comments", () => {

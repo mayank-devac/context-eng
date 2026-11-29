@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { isDirectory } from "../lib/fs.js";
 import { plainObject } from "../lib/json-config.js";
 import { Engine, type SearchHit } from "../memory/engine.js";
+import { contextHome, layoutFor, resolveProjectPath } from "../memory/paths.js";
 import { approxTokens } from "../memory/tokens.js";
 import { memoryProvenance, retrieveMemories } from "../retrieval/retrieval.js";
 import { loadTypeSafeEvaluator, type RelevanceEvaluator } from "../retrieval/typesafe.js";
@@ -164,17 +166,26 @@ export async function recallHook(raw: unknown, options: RecallHookOptions): Prom
   }
 }
 
-/** I/O: open storage read-only for this project, search, and shape the hits. */
+/**
+ * I/O: search this project's memories and the global ones, and shape the hits. The hook runs on
+ * every prompt, so a folder with no project storage yet is searched globally only: opening it as
+ * a project would create a catalog for every folder the user ever prompts in.
+ */
 async function recallMemories(query: string, projectPath: string, options: RecallHookOptions): Promise<RecalledMemory[]> {
   if (!isDirectory(projectPath)) throw new Error("hook project is not a directory");
-  const engine = new Engine({ projectPath, refreshMaps: false, ...(options.home === undefined ? {} : { home: options.home }) });
+  const home = options.home ?? contextHome();
+  const layout = layoutFor(resolveProjectPath(projectPath), home);
+  // A legacy single-file project database still counts: opening the project migrates it.
+  const hasProjectStorage = existsSync(layout.projectCatalogDb) || existsSync(layout.projectDb);
+  const engine = new Engine({ home, refreshMaps: false, ...(hasProjectStorage ? { projectPath } : {}) });
   try {
     const evaluator = options.local ? undefined : options.evaluator ?? await loadTypeSafeEvaluator({
       keychainTimeoutMs: KEYCHAIN_TIMEOUT_MS,
       jevTimeoutMs: RELEVANCE_TIMEOUT_MS,
     });
-    const { result } = await retrieveMemories(engine, { query, limit: 5 }, evaluator);
-    const { projectPath: bound } = engine.layout;
+    const input = hasProjectStorage ? { query, limit: 5 } : { query, limit: 5, filters: { scope: "global" as const } };
+    const { result } = await retrieveMemories(engine, input, evaluator);
+    const bound = engine.projectPath;
     return result.hits.map((hit: SearchHit) => ({ content: hit.content, category: hit.category, ...memoryProvenance(hit, bound) }));
   } finally {
     engine.close();

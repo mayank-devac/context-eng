@@ -101,7 +101,39 @@ describe("config merges", () => {
       "model = \"gpt\"\n\n[mcp_servers.context-eng]\ncommand = \"node\"\n\n[other]\nkeep = true\n",
       ['command = "npx"', 'args = ["-y", "context-eng", "mcp"]'],
     );
-    expect(next).toBe('model = "gpt"\n\n[mcp_servers.context-eng]\ncommand = "npx"\nargs = ["-y", "context-eng", "mcp"]\n[other]\nkeep = true\n');
+    expect(next).toBe('model = "gpt"\n\n[mcp_servers.context-eng]\ncommand = "npx"\nargs = ["-y", "context-eng", "mcp"]\n\n[other]\nkeep = true\n');
+  });
+
+  it("keeps env, timeouts and comments in the Codex server table, even after a multi-line args", () => {
+    const next = upsertCodexServer(
+      [
+        "[mcp_servers.context-eng]",
+        "# pinned home",
+        'command = "old"',
+        "args = [",
+        '  "a]b", # bracket inside a string',
+        "  'c',",
+        "]",
+        "startup_timeout_sec = 30",
+        'env = { CONTEXT_ENG_HOME = "/custom" }',
+        "",
+        "[other]",
+        "keep = true",
+      ].join("\n"),
+      ['command = "node"', 'args = ["cli-entry.js", "mcp"]'],
+    );
+    expect(next).toBe([
+      "[mcp_servers.context-eng]",
+      'command = "node"',
+      'args = ["cli-entry.js", "mcp"]',
+      "# pinned home",
+      "startup_timeout_sec = 30",
+      'env = { CONTEXT_ENG_HOME = "/custom" }',
+      "",
+      "[other]",
+      "keep = true",
+      "",
+    ].join("\n"));
   });
 
   it("writes into mcp.servers when the OpenCode file already uses the V2 shape and drops a legacy duplicate", () => {
@@ -274,6 +306,46 @@ describe("installHosts", () => {
     writeFileSync(file, original, "utf8");
     expect((await install(home)).hosts[2]).toMatchObject({ status: "kept", file });
     expect(readFileSync(file, "utf8")).toBe(original);
+  });
+
+  it("treats a Codex server written in another TOML spelling as unchanged", async () => {
+    const home = tempHome();
+    const file = path.join(home, ".codex", "config.toml");
+    mkdirSync(path.dirname(file), { recursive: true });
+    await install(home);
+    const ours = readFileSync(file, "utf8");
+    const args = /args = \[(.*)\]/.exec(ours)![1]!.split(", ").map((arg) => `  ${arg},`);
+    const respelled = ours.replace(/args = \[.*\]/, ["args = [", ...args, "]"].join("\n"));
+    writeFileSync(file, respelled, "utf8");
+    expect((await install(home)).hosts[2]).toMatchObject({ status: "unchanged", file });
+    expect(readFileSync(file, "utf8")).toBe(respelled);
+  });
+
+  it("keeps the Codex server's env and timeout when replacing its launch", async () => {
+    const home = tempHome();
+    const file = path.join(home, ".codex", "config.toml");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, '[mcp_servers.context-eng]\ncommand = "node"\nargs = ["old.js"]\nstartup_timeout_sec = 30\nenv = { CONTEXT_ENG_HOME = "/custom" }\n', "utf8");
+    expect((await install(home, { confirmReplace: () => true })).hosts[2]).toMatchObject({ status: "written", file });
+    const updated = readFileSync(file, "utf8");
+    expect(updated).toContain('command = "npx"');
+    expect(updated).toContain("startup_timeout_sec = 30");
+    expect(updated).toContain('env = { CONTEXT_ENG_HOME = "/custom" }');
+    expect((await install(home)).hosts[2]).toMatchObject({ status: "unchanged", file });
+  });
+
+  it("refuses to write a Codex config it cannot rewrite in place", async () => {
+    const home = tempHome();
+    const file = path.join(home, ".codex", "config.toml");
+    mkdirSync(path.dirname(file), { recursive: true });
+    for (const original of [
+      '[mcp_servers]\n"context-eng" = { command = "node", args = ["custom.js"] }\n',
+      '[mcp_servers.context-eng]\ncommand = "unterminated\n',
+    ]) {
+      writeFileSync(file, original, "utf8");
+      expect((await install(home, { confirmReplace: () => true })).hosts[2]).toMatchObject({ status: "failed" });
+      expect(readFileSync(file, "utf8")).toBe(original);
+    }
   });
 });
 
