@@ -219,6 +219,14 @@ Delete `~/.config/opencode/plugins/context-eng/`.
 npm install -g context-eng@latest --prefer-online --registry https://registry.npmjs.org
 ```
 
+To install from GitHub Packages instead (same code, scoped name, needs a `gh` token with `read:packages`):
+
+```bash
+npm install -g @mayank-devac/context-eng@latest --@mayank-devac:registry=https://npm.pkg.github.com --//npm.pkg.github.com/:_authToken="$(gh auth token)"
+```
+
+Install from only one of the two sources: both provide the same `context-eng` command.
+
 Run this from inside your project repository:
 
 ```bash

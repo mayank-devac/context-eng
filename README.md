@@ -54,6 +54,25 @@ pnpm dlx context-eng init
 
 This works, but the apps then start the server with `npx -y context-eng mcp`, and `init` prints a warning. `npx` finds the package by name starting from the current folder. So inside any folder whose `package.json` is also named `context-eng`, it runs that folder's code instead. Install globally when you keep using it.
 
+### Install from GitHub Packages
+
+The same package is also published to GitHub Packages as [`@mayank-devac/context-eng`](https://github.com/mayank-devac/context-eng/pkgs/npm/context-eng). npmjs.org stays the main source; use this one only if you need it. GitHub needs a token for npm installs, even for public packages, so first give your `gh` token the `read:packages` scope:
+
+```sh
+gh auth refresh -s read:packages
+```
+
+```sh
+npm install -g @mayank-devac/context-eng@latest \
+  --@mayank-devac:registry=https://npm.pkg.github.com \
+  --//npm.pkg.github.com/:_authToken="$(gh auth token)"
+context-eng init
+```
+
+Use the scoped `--@mayank-devac:registry` flag, not `--registry`. Otherwise npm looks for the dependencies (`zod`, `better-sqlite3`, …) on GitHub too, and the install fails with a 404.
+
+It installs the same `context-eng` command. Don't install both packages globally at once, because each would overwrite the other's `context-eng` command.
+
 ### Update
 
 ```sh
@@ -574,6 +593,17 @@ npm run release -- minor     # or major, or an exact version like 0.2.0
 3. Bumps the version in `package.json`, `package-lock.json`, the plugin manifests, and the Claude Code marketplace entry, checks the plugin, builds, and shows the package contents.
 4. Asks for confirmation, then commits `Release <version>`, tags `v<version>`, runs `npm publish`, and pushes the commit and tag.
 5. Installs the new version on this machine (the same steps as `npm run update-device`).
+
+`release.sh` publishes only to npmjs.org. To mirror a release to GitHub Packages, build the tagged version and publish it under the scoped name. You need a `gh` token with `write:packages` (`gh auth refresh -s write:packages`):
+
+```sh
+git worktree add --detach ../ce-ghpkg v<version> && cd ../ce-ghpkg
+npm ci --ignore-scripts && npm run build
+npm pkg set name=@mayank-devac/context-eng publishConfig.registry=https://npm.pkg.github.com
+npm publish --ignore-scripts \
+  --//npm.pkg.github.com/:_authToken="$(gh auth token)"
+cd - && git worktree remove --force ../ce-ghpkg
+```
 
 ## Related docs
 
