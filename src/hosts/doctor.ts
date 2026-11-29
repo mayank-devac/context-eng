@@ -1,159 +1,113 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { existingOpencodeServer, opencodeConfigDir, opencodeConfigFiles, PACKAGE_NAME } from "./harness.js";
+import { MARKER_START, PACKAGE_NAME } from "../constants/strings.js";
+import { errorMessage } from "../lib/errors.js";
+import { readOptional } from "../lib/fs.js";
 import { plainObject } from "../lib/json-config.js";
-import { opencodeRulesFile } from "./opencode.js";
-import { MARKER_START } from "../constants/strings.js";
+import { assertNever, codexServerLines, mcpServerEntry, opencodeServerEntry, unwrapCmd, usesPackageRunner } from "./harness.js";
+import { HOST_IDS, HOST_SPECS, type HostId, opencodeConfigDir, opencodeConfigFiles } from "./specs.js";
 
-// `context-eng doctor`: read-only check of every place that launches
-// context-eng (MCP servers and prompt hooks). It reports two problems:
+// `context-eng doctor`: a read-only check of every place that launches context-eng
+// (MCP servers and prompt hooks), read with init's own parsers. It reports
 //   - a launch through npx / pnpm dlx, which can run the wrong code
 //   - an absolute path that no longer exists (for example after a Node upgrade)
 
 export type DoctorLevel = "ok" | "warn" | "error";
-
-export interface DoctorFinding {
-  level: DoctorLevel;
-  file: string;
-  what: string;
-  message: string;
-}
-
+export interface DoctorFinding { level: DoctorLevel; file: string; what: string; message: string }
 type Exists = (file: string) => boolean;
+/** The path functions doctor needs; tests pass path.win32 to check Windows rules on any OS. */
+export type PathApi = Pick<typeof path, "isAbsolute">;
 
 const NPX_HINT = "uses npx/pnpm dlx; inside a folder whose package.json is named context-eng that runs the folder's code. " +
   "Install globally (npm i -g context-eng) and rerun context-eng init.";
 const MISSING_HINT = "rerun context-eng init (and context-eng init --recall ...) from your current install.";
-
-function readOptional(file: string): string | null {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-}
-
-/** The path functions doctor needs; tests pass path.win32 to check Windows rules on any OS. */
-export type PathApi = Pick<typeof path, "isAbsolute">;
-
-const PACKAGE_RUNNER = /^(?:npx|pnpm)(?:\.cmd|\.exe|\.ps1)?$/i;
-const CMD_SHELL = /^cmd(?:\.exe)?$/i;
-
-// win32 basename splits on both / and \, so it reads POSIX and Windows paths alike.
-function programName(word: string | undefined): string {
-  return path.win32.basename(word ?? "");
-}
-
-// `cmd /c npx ...` (the wrapper Windows needs for .cmd launchers) -> `npx ...`.
-// Dropping the cmd switches also keeps `/c` from counting as a rooted path on Windows.
-function unwrapCmd(words: readonly string[]): readonly string[] {
-  if (!CMD_SHELL.test(programName(words[0]))) return words;
-  const run = words.findIndex((word) => /^\/[ck]$/i.test(word));
-  return run === -1 ? words : words.slice(run + 1);
-}
+const SERVER = "MCP server";
+/** The order doctor has always printed servers in. */
+const SERVER_ORDER: readonly HostId[] = ["claude", "cursor", "codex", "opencode"];
 
 /** Checks one launch, given as its separate words (command first). */
-export function checkLaunch(
-  file: string,
-  what: string,
-  launch: readonly string[],
-  exists: Exists,
-  paths: PathApi = path,
-): DoctorFinding {
-  const words = unwrapCmd(launch);
-  if (PACKAGE_RUNNER.test(programName(words[0])) || words.includes("dlx")) {
-    return { level: "warn", file, what, message: NPX_HINT };
-  }
-  const missing = words.filter((word) => paths.isAbsolute(word) && !exists(word));
-  if (missing.length > 0) {
-    return { level: "error", file, what, message: `missing ${missing.join(", ")}; ${MISSING_HINT}` };
-  }
+export function checkLaunch(file: string, what: string, launch: readonly string[], exists: Exists, paths: PathApi = path): DoctorFinding {
+  if (usesPackageRunner(launch)) return { level: "warn", file, what, message: NPX_HINT };
+  const missing = unwrapCmd(launch).filter((word) => paths.isAbsolute(word) && !exists(word));
+  if (missing.length > 0) return { level: "error", file, what, message: `missing ${missing.join(", ")}; ${MISSING_HINT}` };
   return { level: "ok", file, what, message: launch.join(" ") };
 }
 
-/** Splits a hook command written by hookRuntimeCommand: 'quoted' words or bare words. */
+/** Splits a hook command written by recallHookCommand: 'quoted' words or bare words. */
 export function shellWords(command: string): string[] {
-  const words: string[] = [];
-  for (const match of command.matchAll(/'((?:[^']|'"'"')*)'|(\S+)/g)) {
-    words.push(match[1] !== undefined ? match[1].replaceAll(`'"'"'`, "'") : match[2] ?? "");
-  }
-  return words;
+  return [...command.matchAll(/'((?:[^']|'"'"')*)'|(\S+)/g)]
+    .map((match) => (match[1] !== undefined ? match[1].replaceAll(`'"'"'`, "'") : match[2] ?? ""));
 }
 
-function jsonServer(file: string, exists: Exists): DoctorFinding[] {
-  const text = readOptional(file);
-  if (text === null) return [];
-  let server: unknown;
+const serverFinding = (file: string, level: DoctorLevel, message: string): DoctorFinding => ({ level, file, what: SERVER, message });
+/** A server entry init would see but the host could not start. */
+const notAnObject = (file: string) => serverFinding(file, "error", `the ${PACKAGE_NAME} entry must be a JSON object`);
+
+/** Reads one config: a missing file has nothing to check; any other read or parse failure is a finding. */
+function inspect(file: string, what: string, check: (text: string) => DoctorFinding[]): DoctorFinding[] {
   try {
-    server = (JSON.parse(text) as { mcpServers?: Record<string, unknown> }).mcpServers?.["context-eng"];
-  } catch {
-    return [{ level: "error", file, what: "MCP server", message: "config is not valid JSON" }];
+    const text = readOptional(file);
+    return text === null ? [] : check(text);
+  } catch (error) {
+    // A JSON syntax error keeps doctor's short wording; anything else (EACCES, a wrong shape) says what failed.
+    const syntax = error instanceof SyntaxError || (error instanceof Error && error.cause instanceof SyntaxError);
+    return [{ level: "error", file, what, message: syntax ? "config is not valid JSON" : errorMessage(error) }];
   }
-  if (server === undefined || server === null || typeof server !== "object") return [];
-  const { command, args } = server as { command?: unknown; args?: unknown };
-  const words = [String(command ?? ""), ...(Array.isArray(args) ? args.map(String) : [])];
-  return [checkLaunch(file, "MCP server", words, exists)];
 }
 
-function codexServer(file: string, exists: Exists): DoctorFinding[] {
-  const text = readOptional(file);
-  if (text === null) return [];
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((line) => /^\s*\[\s*mcp_servers\.(?:context-eng|"context-eng")\s*\]\s*$/.test(line));
-  if (start === -1) return [];
+function jsonServer(file: string, text: string, exists: Exists): DoctorFinding[] {
+  const entry = mcpServerEntry(text);
+  if (entry === undefined) return [];
+  if (!plainObject(entry)) return [notAnObject(file)];
+  const { command, args } = entry;
+  return [checkLaunch(file, SERVER, [String(command ?? ""), ...(Array.isArray(args) ? args.map(String) : [])], exists)];
+}
+
+function codexServer(file: string, text: string, exists: Exists): DoctorFinding[] {
+  const lines = codexServerLines(text);
+  if (lines === undefined) return [];
   let command = "";
   let args: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^\s*\[/.test(line)) break;
+  for (const line of lines) {
     const commandMatch = /^\s*command\s*=\s*"((?:[^"\\]|\\.)*)"/.exec(line);
     if (commandMatch?.[1] !== undefined) command = JSON.parse(`"${commandMatch[1]}"`) as string;
     const argsMatch = /^\s*args\s*=\s*(\[.*\])\s*$/.exec(line);
-    if (argsMatch?.[1] !== undefined) {
-      try {
-        args = (JSON.parse(argsMatch[1]) as unknown[]).map(String);
-      } catch {
-        return [{ level: "warn", file, what: "MCP server", message: "could not read args; check it by hand" }];
-      }
+    if (argsMatch?.[1] === undefined) continue;
+    try {
+      args = (JSON.parse(argsMatch[1]) as unknown[]).map(String);
+    } catch {
+      return [serverFinding(file, "warn", "could not read args; check it by hand")]; // TOML arrays are not always JSON.
     }
   }
-  return [checkLaunch(file, "MCP server", [command, ...args], exists)];
+  return [checkLaunch(file, SERVER, [command, ...args], exists)];
 }
 
-/** One OpenCode config file, looked up once and shared by the server and instructions checks. */
-interface OpencodeConfig {
-  file: string;
-  text: string | null;
-  found: boolean;
-  value?: unknown;
-  /** Set when the file exists but could not be read as an OpenCode config. */
-  error?: string;
-}
+/** One OpenCode config file, read once for both the server check and the instructions check. */
+type OpencodeConfig = { file: string } & ({ state: "absent" } | { state: "broken"; error: string } | { state: "found"; entry: unknown });
 
 function readOpencodeConfig(file: string): OpencodeConfig {
-  const text = readOptional(file);
+  let text: string | null = null;
   try {
-    // The same lookup init uses: JSONC-tolerant, V2 `mcp.servers` first, then the legacy entry.
-    return { file, text, ...existingOpencodeServer(text) };
+    text = readOptional(file);
+    const entry = opencodeServerEntry(text);
+    return entry === undefined ? { file, state: "absent" } : { file, state: "found", entry };
   } catch (error) {
-    return { file, text, found: false, error: error instanceof Error ? error.message : String(error) };
+    // A broken config that never mentions context-eng is OpenCode's problem, not a context-eng launch.
+    return text !== null && !text.includes(PACKAGE_NAME) ? { file, state: "absent" } : { file, state: "broken", error: errorMessage(error) };
   }
 }
 
-function opencodeServer({ file, text, found, value, error }: OpencodeConfig, exists: Exists): DoctorFinding[] {
-  if (error !== undefined) {
-    // A broken config that never mentions context-eng is OpenCode's problem, not a context-eng launch.
-    return text?.includes(PACKAGE_NAME) === true ? [{ level: "error", file, what: "MCP server", message: error }] : [];
-  }
-  if (!found || !plainObject(value)) return [];
+function opencodeServer(config: OpencodeConfig, exists: Exists): DoctorFinding[] {
+  const { file } = config;
+  if (config.state === "absent") return [];
+  if (config.state === "broken") return [serverFinding(file, "error", config.error)];
+  const { entry } = config;
+  if (!plainObject(entry)) return [notAnObject(file)];
   // A remote server is reached over its URL; there is no local command to check.
-  if (value.type === "remote") {
-    return [{ level: "ok", file, what: "MCP server", message: "remote server; no local launch to check" }];
-  }
-  const { command } = value;
-  if (!Array.isArray(command) || command.length === 0) {
-    return [{ level: "error", file, what: "MCP server", message: "command must be a non-empty array" }];
-  }
-  return [checkLaunch(file, "MCP server", command.map(String), exists)];
+  if (entry.type === "remote") return [serverFinding(file, "ok", "remote server; no local launch to check")];
+  const { command } = entry;
+  if (!Array.isArray(command) || command.length === 0) return [serverFinding(file, "error", "command must be a non-empty array")];
+  return [checkLaunch(file, SERVER, command.map(String), exists)];
 }
 
 /**
@@ -162,70 +116,69 @@ function opencodeServer({ file, text, found, value, error }: OpencodeConfig, exi
  * loads then, so creating AGENTS.md later silently drops them. Warn about that.
  */
 function opencodeInstructions(home: string, env: NodeJS.ProcessEnv): DoctorFinding[] {
-  const rules = opencodeRulesFile(home, env);
-  if (readOptional(rules.file)?.includes(MARKER_START) === true) return [];
-  return [{
-    level: "warn", file: rules.file, what: "OpenCode instructions",
-    message: "OpenCode loads this file but it has no context-eng instructions; rerun context-eng init --opencode-only",
-  }];
-}
-
-function hookCommands(value: unknown, found: string[]): string[] {
-  if (Array.isArray(value)) {
-    for (const item of value) hookCommands(item, found);
-  } else if (value !== null && typeof value === "object") {
-    for (const [key, item] of Object.entries(value)) {
-      if (key === "command" && typeof item === "string" && item.includes("context-eng")) found.push(item);
-      else hookCommands(item, found);
-    }
-  }
-  return found;
-}
-
-function hookFile(file: string, exists: Exists): DoctorFinding[] {
-  const text = readOptional(file);
-  if (text === null) return [];
-  let parsed: unknown;
+  const file = HOST_SPECS.opencode.rules.global(home, env);
+  const finding = (level: DoctorLevel, message: string): DoctorFinding[] => [{ level, file, what: "OpenCode instructions", message }];
   try {
-    parsed = JSON.parse(text);
-  } catch {
-    return [{ level: "error", file, what: "hooks", message: "config is not valid JSON" }];
+    if (readOptional(file)?.includes(MARKER_START) === true) return [];
+  } catch (error) {
+    return finding("error", errorMessage(error));
   }
-  return hookCommands(parsed, []).map((command) => checkLaunch(file, "hook", shellWords(command), exists));
+  return finding("warn", "OpenCode loads this file but it has no context-eng instructions; rerun context-eng init --opencode-only");
 }
 
-export function runDoctor(input: {
-  home: string; projectPath: string; exists?: Exists; env?: NodeJS.ProcessEnv;
-}): DoctorFinding[] {
-  const exists = input.exists ?? existsSync;
-  const { home, projectPath } = input;
-  const env = input.env ?? {};
-  const opencodeDir = opencodeConfigDir(home, env);
-  const globalOpencodeFiles: readonly string[] = opencodeConfigFiles(opencodeDir);
-  const opencodeConfigs = [...new Set([opencodeDir, projectPath, path.join(projectPath, ".opencode")]
-    .flatMap((dir) => opencodeConfigFiles(dir)))].map(readOpencodeConfig);
-  const opencodeConfigured = opencodeConfigs.some((config) => config.found && globalOpencodeFiles.includes(config.file));
+function opencodeServers(home: string, projectPath: string, env: NodeJS.ProcessEnv, exists: Exists): DoctorFinding[] {
+  const dir = opencodeConfigDir(home, env);
+  const globalFiles: readonly string[] = opencodeConfigFiles(dir);
+  const configs = [...new Set([dir, projectPath, path.join(projectPath, ".opencode")].flatMap(opencodeConfigFiles))].map(readOpencodeConfig);
+  const configured = configs.some((config) => config.state === "found" && globalFiles.includes(config.file));
+  return [...configs.flatMap((config) => opencodeServer(config, exists)), ...(configured ? opencodeInstructions(home, env) : [])];
+}
+
+function servers(id: HostId, home: string, projectPath: string, env: NodeJS.ProcessEnv, exists: Exists): DoctorFinding[] {
+  const mcp = HOST_SPECS[id].mcp;
+  switch (mcp.format) {
+    case "json": return [home, ...(mcp.alsoInProject ? [projectPath] : [])].map((base) => path.join(base, mcp.file))
+      .flatMap((file) => inspect(file, SERVER, (text) => jsonServer(file, text, exists)));
+    case "toml": {
+      const file = path.join(home, mcp.file);
+      return inspect(file, SERVER, (text) => codexServer(file, text, exists));
+    }
+    case "opencode": return opencodeServers(home, projectPath, env, exists);
+    default: return assertNever(mcp);
+  }
+}
+
+/** Every context-eng `command` string anywhere in a hook config. */
+function hookCommands(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(hookCommands);
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) =>
+    (key === "command" && typeof item === "string" && item.includes(PACKAGE_NAME) ? [item] : hookCommands(item)));
+}
+
+/** Every hook config a host loads: the global one, then the project's (shared files first). */
+function hookFiles(id: HostId, home: string, projectPath: string): string[] {
+  const memory = HOST_SPECS[id].memory;
+  if (memory.kind !== "hooks") return [];
+  return [path.join(home, memory.config.global), ...[...memory.alsoLoaded, memory.config.project].map((file) => path.join(projectPath, file))];
+}
+
+export function runDoctor(input: { home: string; projectPath: string; exists?: Exists; env?: NodeJS.ProcessEnv }): DoctorFinding[] {
+  const { home, projectPath, exists = existsSync, env = {} } = input;
   return [
-    ...jsonServer(path.join(home, ".claude.json"), exists),
-    ...jsonServer(path.join(home, ".cursor", "mcp.json"), exists),
-    ...jsonServer(path.join(projectPath, ".cursor", "mcp.json"), exists),
-    ...codexServer(path.join(home, ".codex", "config.toml"), exists),
-    ...opencodeConfigs.flatMap((config) => opencodeServer(config, exists)),
-    ...(opencodeConfigured ? opencodeInstructions(home, env) : []),
-    ...hookFile(path.join(home, ".claude", "settings.json"), exists),
-    ...hookFile(path.join(projectPath, ".claude", "settings.json"), exists),
-    ...hookFile(path.join(projectPath, ".claude", "settings.local.json"), exists),
-    ...hookFile(path.join(home, ".codex", "hooks.json"), exists),
-    ...hookFile(path.join(projectPath, ".codex", "hooks.json"), exists),
+    ...SERVER_ORDER.flatMap((id) => servers(id, home, projectPath, env, exists)),
+    ...HOST_IDS.flatMap((id) => hookFiles(id, home, projectPath)).flatMap((file) => inspect(file, "hooks", (text) =>
+      hookCommands(JSON.parse(text)).map((command) => checkLaunch(file, "hook", shellWords(command), exists)))),
   ];
 }
 
 export function formatDoctor(findings: readonly DoctorFinding[]): string {
   if (findings.length === 0) return "context-eng doctor: no context-eng launches found. Run context-eng init.";
   const mark: Record<DoctorLevel, string> = { ok: "ok   ", warn: "WARN ", error: "ERROR" };
-  const lines = ["context-eng doctor"];
-  for (const item of findings) lines.push(`  ${mark[item.level]} ${item.what} in ${item.file}: ${item.message}`);
   const problems = findings.filter((item) => item.level !== "ok").length;
-  lines.push(problems === 0 ? "All launches look healthy." : `${problems} problem(s) found.`);
-  return lines.join("\n");
+  return [
+    "context-eng doctor",
+    ...findings.map((item) => `  ${mark[item.level]} ${item.what} in ${item.file}: ${item.message}`),
+    problems === 0 ? "All launches look healthy." : `${problems} problem(s) found.`,
+  ].join("\n");
 }

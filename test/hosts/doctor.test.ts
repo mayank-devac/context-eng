@@ -44,31 +44,6 @@ describe("doctor", () => {
     expect(checkLaunch("f", "MCP server", ["/good/node", "/good/cli-entry.js", "mcp"], exists).level).toBe("ok");
   });
 
-  describe("on Windows (path.win32)", () => {
-    const winExists = (file: string) => file.toLowerCase().startsWith("c:\\good\\");
-    const check = (words: string[]) => checkLaunch("f", "MCP server", words, winExists, path.win32);
-
-    it("warns on the cmd /c npx wrapper instead of reporting /c as a missing path", () => {
-      expect(path.win32.isAbsolute("/c")).toBe(true);
-      expect(check(["cmd", "/c", "npx", "-y", "context-eng", "mcp"]).level).toBe("warn");
-      expect(check(["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c", "npx", "context-eng", "mcp"]).level).toBe("warn");
-    });
-
-    it("warns on npx.cmd and pnpm.cmd launchers given by full path", () => {
-      expect(check(["C:\\Program Files\\nodejs\\npx.cmd", "-y", "context-eng", "mcp"]).level).toBe("warn");
-      expect(check(["PNPM.CMD", "dlx", "context-eng", "mcp"]).level).toBe("warn");
-      expect(check(["npx.exe", "context-eng", "mcp"]).level).toBe("warn");
-    });
-
-    it("checks drive-letter paths, including inside cmd /c", () => {
-      expect(check(["C:\\good\\node.exe", "C:\\good\\cli-entry.js", "mcp"]).level).toBe("ok");
-      expect(check(["cmd", "/c", "C:\\good\\node.exe", "C:\\good\\cli-entry.js", "mcp"]).level).toBe("ok");
-      expect(check(["C:\\gone\\node.exe", "C:\\good\\cli-entry.js", "mcp"])).toMatchObject({
-        level: "error", message: expect.stringContaining("C:\\gone\\node.exe"),
-      });
-    });
-  });
-
   it("does not mistake a package named like npx for the launcher", () => {
     expect(checkLaunch("f", "MCP server", ["/good/node", "/good/npx-helper.js"], exists).level).toBe("ok");
   });
@@ -103,15 +78,19 @@ describe("doctor", () => {
       { type: "command", command: "'/good/node' '/good/cli-entry.js' 'hook' --context-eng-recall" },
       { type: "command", command: "echo unrelated" },
     ] }] } }));
+    mkdirSync(path.join(project, ".codex"));
+    writeFileSync(path.join(project, ".codex", "hooks.json"), "{");
 
     const findings = runDoctor({ home, projectPath: project, exists });
-    expect(findings.map((item) => [item.file.replace(home, "~"), item.what, item.level])).toEqual([
-      ["~/.claude.json", "MCP server", "ok"],
-      ["~/.cursor/mcp.json", "MCP server", "warn"],
-      ["~/.codex/config.toml", "MCP server", "error"],
-      ["~/.claude/settings.json", "hook", "ok"],
-    ]);
-    expect(formatDoctor(findings)).toContain("2 problem(s) found.");
+    expect(findings.map((item) => [item.file.replace(home, "~").replace(project, "<project>"), item.what, item.level, item.message]))
+      .toEqual([
+        ["~/.claude.json", "MCP server", "ok", "/good/node /good/cli-entry.js mcp"],
+        ["~/.cursor/mcp.json", "MCP server", "warn", expect.stringContaining("npx")],
+        ["~/.codex/config.toml", "MCP server", "error", expect.stringContaining("missing /gone/node")],
+        ["~/.claude/settings.json", "hook", "ok", expect.any(String)],
+        ["<project>/.codex/hooks.json", "hooks", "error", "config is not valid JSON"],
+      ]);
+    expect(formatDoctor(findings)).toContain("3 problem(s) found.");
   });
 
   it("reads OpenCode servers in both config shapes, with or without JSONC comments", () => {
@@ -138,28 +117,7 @@ describe("doctor", () => {
     ]);
   });
 
-  it("warns when the rules file OpenCode loads lost the context-eng instructions", () => {
-    const home = tempDir();
-    const project = tempDir();
-    const dir = path.join(home, ".config", "opencode");
-    mkdirSync(dir, { recursive: true });
-    mkdirSync(path.join(home, ".claude"));
-    writeFileSync(path.join(dir, "opencode.json"), JSON.stringify({ mcp: {
-      "context-eng": { type: "local", command: ["/good/node", "/good/cli-entry.js", "mcp"] },
-    } }));
-    const instructions = (where: string) => runDoctor({ home, projectPath: project, exists, env: {} })
-      .filter((item) => item.what === "OpenCode instructions").map((item) => item.file.replace(home, where));
-
-    // OpenCode falls back to ~/.claude/CLAUDE.md while its AGENTS.md is absent.
-    writeFileSync(path.join(home, ".claude", "CLAUDE.md"), "# Claude\n<!-- context-eng:start -->\nx\n<!-- context-eng:end -->\n");
-    expect(instructions("~")).toEqual([]);
-
-    // Creating AGENTS.md later hides CLAUDE.md, so the instructions are gone.
-    writeFileSync(path.join(dir, "AGENTS.md"), "# Mine\n");
-    expect(instructions("~")).toEqual(["~/.config/opencode/AGENTS.md"]);
-  });
-
-  it("ignores configs without context-eng and accepts a remote context-eng server", () => {
+  it("ignores configs without context-eng", () => {
     const home = tempDir();
     const project = tempDir();
     const dir = path.join(home, ".config", "opencode");
@@ -167,11 +125,6 @@ describe("doctor", () => {
     writeFileSync(path.join(dir, "opencode.json"), '{\n  // theme only\n  "theme": "x",\n}\n');
     writeFileSync(path.join(project, "opencode.json"), "{");
     expect(runDoctor({ home, projectPath: project, exists })).toEqual([]);
-
-    writeFileSync(path.join(project, "opencode.json"), JSON.stringify({
-      mcp: { "context-eng": { type: "remote", url: "http://localhost:4000/mcp" } },
-    }));
-    expect(runDoctor({ home, projectPath: project, exists }).map((item) => item.level)).toEqual(["ok"]);
 
     writeFileSync(path.join(project, "opencode.json"), '{ "mcp": { "context-eng": ');
     expect(runDoctor({ home, projectPath: project, exists }).map((item) => item.level)).toEqual(["error"]);

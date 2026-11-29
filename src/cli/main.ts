@@ -22,15 +22,9 @@ import {
   type RecallHarness,
   type RecallMode,
 } from "../hosts/recall-hook.js";
-import {
-  detectHarnesses,
-  formatHarnessReport,
-  installDetectedHarnesses,
-  pathHasCommand,
-  promptHarnessChoice,
-  type DurableRuntime,
-  type HarnessId,
-} from "../hosts/harness.js";
+import { formatHostReport, installHosts, type DurableRuntime } from "../hosts/harness.js";
+import { promptHarnessChoice } from "../hosts/host-menu.js";
+import { detectHosts, pathHasCommand, type HostHit, type HostId } from "../hosts/specs.js";
 import { formatDoctor, runDoctor } from "../hosts/doctor.js";
 import { runStdio } from "../mcp/server.js";
 import { installOpencodeCommand, opencodeRulesFile, type OpencodeRulesFile } from "../hosts/opencode.js";
@@ -306,7 +300,7 @@ function durableMcpRuntime(): DurableRuntime | undefined {
   }
 }
 
-async function confirmHarnessReplacement(id: HarnessId, file: string): Promise<boolean> {
+async function confirmHarnessReplacement(id: HostId, file: string): Promise<boolean> {
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const answer = await prompt.question(`${id} already has a different context-eng server in ${file}. Replace it? [y/N] `);
@@ -379,8 +373,8 @@ function parseSetupHarness(value: string): SetupHarness {
   return value;
 }
 
-function installedSetupHarnesses(home: string): SetupHarness[] {
-  return detectHarnesses({ home, hasCommand: pathHasCommand })
+function installedSetupHarnesses(hits: readonly HostHit[]): SetupHarness[] {
+  return hits
     .filter((hit) => hit.installed)
     .map((hit) => hit.id)
     .filter(isSetupHarness);
@@ -416,7 +410,7 @@ async function configureMemoryHooks(
   else if (only.length) selected = only;
   else if (disabled) selected = SETUP_HARNESSES;
   else {
-    const installed = installedSetupHarnesses(home);
+    const installed = installedSetupHarnesses(detectHosts({ home, hasCommand: pathHasCommand }));
     selected = process.stdin.isTTY === true && values.yes !== true ? await chooseSetupHarnesses(installed) : installed;
   }
   if (!selected.length) throw new Error("No hook host selected. Use --harness claude, codex, or opencode.");
@@ -431,7 +425,7 @@ async function configureMemoryHooks(
       : setup.kind === "recall"
         ? installRecallHooks({
           harness: id, scope, home, projectPath, mode: setup.mode, ...(values.local === undefined ? {} : { local: values.local }),
-        }).files
+        })
         : installPostsessionHook({ harness: id, scope, home, projectPath, enabled: setup.enabled });
     // OpenCode has no prompt hook, so its enabled recall is always the manual /recall command.
     const mode = disabled ? "off" : opencode || setup.kind === "postsession" ? "manual" : setup.mode;
@@ -452,11 +446,11 @@ async function configureMemoryHooks(
   }
 }
 
-async function configureInteractiveHooks(values: CliOptions): Promise<void> {
+async function configureInteractiveHooks(values: CliOptions, hits: readonly HostHit[]): Promise<void> {
   if (process.stdin.isTTY !== true || values.yes === true) return;
   const setup = await promptHookSetup();
   if (!setup) return;
-  const selected = await chooseSetupHarnesses(installedSetupHarnesses(os.homedir()));
+  const selected = await chooseSetupHarnesses(installedSetupHarnesses(hits));
   if (!selected.length) {
     console.log("No prompt-box hook host selected; skipped hook setup.");
     return;
@@ -660,7 +654,8 @@ export async function main(): Promise<void> {
     console.log(`  projectKey: ${engine.layout.projectKey}`);
     console.log("");
     const home = os.homedir();
-    const installed = detectHarnesses({ home, hasCommand: pathHasCommand })
+    const hits = detectHosts({ home, hasCommand: pathHasCommand });
+    const installed = hits
       .filter((hit) => hit.installed)
       .map((hit) => hit.id);
     const selected = values.yes === true
@@ -669,8 +664,9 @@ export async function main(): Promise<void> {
         ? await promptHarnessChoice(installed)
         : [];
     const durable = durableMcpRuntime();
-    const report = await installDetectedHarnesses({
+    const report = await installHosts({
       home,
+      hits,
       hasCommand: pathHasCommand,
       selected,
       ...(durable !== undefined ? { durable } : {}),
@@ -679,18 +675,16 @@ export async function main(): Promise<void> {
         : {}),
     });
     // Global instructions go only to hosts whose MCP server this run registered or found in place.
-    const registered = (id: HarnessId) => {
-      const hit = report.harnesses.find((item) => item.id === id);
-      return canWriteGlobal && hit?.installed === true && !hit.skipped && !hit.error && !hit.preserved;
-    };
+    const registered = (id: HostId) => canWriteGlobal &&
+      report.hosts.some((item) => item.id === id && (item.status === "unchanged" || item.status === "written"));
     if (registered("claude")) {
       console.log(`  global Claude instructions: ${writeGlobalClaudePointer(block, home)}`);
     }
     if (registered("opencode")) {
       console.log(`  global OpenCode instructions: ${formatOpencodePointer(writeOpencodeAgentsPointer(block, home))}`);
     }
-    console.log(formatHarnessReport(report));
-    await configureInteractiveHooks(values);
+    console.log(formatHostReport(report));
+    await configureInteractiveHooks(values, hits);
     if (process.stdin.isTTY !== true || values.yes === true) {
       console.log("For prompt-box memory recall, run context-eng init --recall manual or --recall automatic.");
     }

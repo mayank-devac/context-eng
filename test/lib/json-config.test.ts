@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parseJsonObject, parseJsoncObject, stripJsonc } from "../../src/lib/json-config.js";
 
@@ -7,9 +8,19 @@ describe("stripJsonc", () => {
     expect(JSON.parse(stripJsonc(text))).toEqual({ url: "http://x//y", s: 'a, }" // b', list: [1, 2] });
   });
 
-  it("returns plain JSON unchanged", () => {
-    const text = '{ "a": [1, 2], "b": "//, }" }';
-    expect(stripJsonc(text)).toBe(text);
+  it("returns any plain JSON unchanged", () => {
+    fc.assert(fc.property(fc.jsonValue(), fc.boolean(), (value, pretty) => {
+      const text = JSON.stringify(value, null, pretty ? 2 : undefined);
+      return stripJsonc(text) === text;
+    }));
+  });
+
+  it("reads back the same value after comments and trailing commas are added", () => {
+    const comment = fc.constantFrom("// note\n", "/* note */", "/* a, } ] // */");
+    fc.assert(fc.property(fc.array(fc.jsonValue({ maxDepth: 1 }), { maxLength: 4 }), comment, (items, note) => {
+      const text = `[${note}${items.map((item) => `${JSON.stringify(item)},${note}`).join("")}]`;
+      return JSON.stringify(JSON.parse(stripJsonc(text))) === JSON.stringify(items);
+    }));
   });
 });
 

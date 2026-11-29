@@ -1,131 +1,81 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { writeConfigAtomically } from "../lib/fs.js";
+import { PACKAGE_NAME } from "../constants/strings.js";
+import { errorMessage } from "../lib/errors.js";
+import { readOptional, writeConfigAtomically } from "../lib/fs.js";
 import { type JsonObject, parseJsonObject, parseJsoncObject, plainObject, stripJsonc } from "../lib/json-config.js";
+import { HOST_SPECS, type HostHit, type HostId, type McpLaunch, opencodeConfigFile } from "./specs.js";
 
-export const PACKAGE_NAME = "context-eng";
-
-export type HarnessId = "cursor" | "claude" | "codex" | "opencode";
-
-export const OPENCODE_SCHEMA = "https://opencode.ai/config.json";
-
-/** OpenCode keeps its global config, rules and commands in $XDG_CONFIG_HOME/opencode, by default ~/.config/opencode. */
-export function opencodeConfigDir(home: string, env: NodeJS.ProcessEnv = process.env): string {
-  const xdg = env.XDG_CONFIG_HOME;
-  const base = xdg !== undefined && xdg !== "" && path.isAbsolute(xdg) ? xdg : path.join(home, ".config");
-  return path.join(base, "opencode");
-}
-
-export interface McpLaunch {
-  command: string;
-  args: string[];
-}
-
-export interface HarnessHit {
-  id: HarnessId;
-  installed: boolean;
-  via: string;
-}
-
-export interface HarnessWrite extends HarnessHit {
-  file?: string;
-  error?: string;
-  skipped?: boolean;
-  unchanged?: boolean;
-  preserved?: boolean;
-}
-
-export interface HarnessChoice {
-  ids: HarnessId[];
-  cursor: number;
-  selected: boolean[];
-}
-
-export interface HarnessReport {
-  launch: McpLaunch;
-  harnesses: HarnessWrite[];
-}
+// `init` registers the context-eng MCP server in each selected host's config.
+// Each config format has one reader (shared with doctor) and one writer.
 
 /** An installed node binary plus the installed cli-entry.js file. */
-export interface DurableRuntime {
-  nodePath: string;
-  entryPath: string;
-}
+export interface DurableRuntime { nodePath: string; entryPath: string }
+
+export type HostOutcome =
+  | { id: HostId; status: "not_installed" }
+  | { id: HostId; status: "not_selected"; via: string }
+  | { id: HostId; status: "failed"; via: string; error: string }
+  /** kept: a different entry the user chose to keep; unchanged: ours already; written: init wrote it now. */
+  | { id: HostId; status: "kept" | "unchanged" | "written"; via: string; file: string };
+
+export interface HostReport { launch: McpLaunch; hosts: HostOutcome[] }
 
 export const NPX_FALLBACK_WARNING =
   "warning: using npx to start context-eng; install it globally (npm i -g context-eng) and rerun init for a stable launch.";
 
+export function assertNever(value: never): never {
+  throw new Error(`unexpected value: ${JSON.stringify(value)}`);
+}
+
 // Prefer fixed absolute paths. npx finds the package by name starting from the
 // current folder, so inside a folder whose package.json is also named
 // "context-eng" it runs that folder's code instead of the installed package.
-export function mcpLaunch(
-  hasCommand: (name: string) => boolean,
-  durable?: DurableRuntime,
-  platform: NodeJS.Platform = process.platform,
-): McpLaunch {
-  if (durable !== undefined) {
-    return { command: durable.nodePath, args: [durable.entryPath, "mcp"] };
-  }
+export function mcpLaunch(hasCommand: (name: string) => boolean, durable?: DurableRuntime, platform = process.platform): McpLaunch {
+  if (durable !== undefined) return { command: durable.nodePath, args: [durable.entryPath, "mcp"] };
   const runner = hasCommand("pnpm") && !hasCommand("npx")
     ? { command: "pnpm", args: ["dlx", PACKAGE_NAME, "mcp"] }
     : { command: "npx", args: ["-y", PACKAGE_NAME, "mcp"] };
-  // On Windows npx and pnpm are .cmd scripts, which a host cannot start
-  // directly without a shell, so run them through cmd /c.
+  // On Windows npx and pnpm are .cmd scripts, which a host cannot start without a shell.
   return platform === "win32" ? { command: "cmd", args: ["/c", runner.command, ...runner.args] } : runner;
 }
 
-/** True when the launch goes through npx / pnpm dlx, directly or via cmd /c. */
-export function usesPackageRunner(launch: McpLaunch): boolean {
-  const program = launch.command === "cmd" && launch.args[0] === "/c" ? launch.args[1] : launch.command;
-  return program === "npx" || program === "pnpm";
+const PACKAGE_RUNNER = /^(?:npx|pnpm)(?:\.cmd|\.exe|\.ps1)?$/i;
+// win32 basename splits on both / and \, so it reads POSIX and Windows paths alike.
+const programName = (word: string | undefined) => path.win32.basename(word ?? "");
+
+// `cmd /c npx ...` (the wrapper Windows needs for .cmd launchers) -> `npx ...`.
+// Dropping the cmd switches also keeps `/c` from counting as a rooted path on Windows.
+export function unwrapCmd(words: readonly string[]): readonly string[] {
+  if (!/^cmd(?:\.exe)?$/i.test(programName(words[0]))) return words;
+  const run = words.findIndex((word) => /^\/[ck]$/i.test(word));
+  return run === -1 ? words : words.slice(run + 1);
 }
 
-export function pathHasCommand(name: string): boolean {
-  const finder = process.platform === "win32" ? "where" : "which";
-  try {
-    execFileSync(finder, [name], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
+/** True when a launch (its words, command first) goes through npx or pnpm dlx, directly or via cmd /c. */
+export function usesPackageRunner(launch: readonly string[]): boolean {
+  const words = unwrapCmd(launch);
+  return PACKAGE_RUNNER.test(programName(words[0])) || words.includes("dlx");
 }
 
-export function detectHarnesses(input: {
-  home: string;
-  hasCommand: (name: string) => boolean;
-  exists?: (file: string) => boolean;
-  env?: NodeJS.ProcessEnv;
-}): HarnessHit[] {
-  const exists = input.exists ?? existsSync;
-  const present = (rel: string) => exists(path.join(input.home, rel));
-  const opencodeDir = opencodeConfigDir(input.home, input.env);
-  return [
-    locate("cursor", [
-      [input.hasCommand("cursor"), "cursor on PATH"],
-      [present(".cursor"), "~/.cursor"],
-    ]),
-    locate("claude", [
-      [input.hasCommand("claude"), "claude on PATH"],
-      [present(".claude"), "~/.claude"],
-      [present(".claude.json"), "~/.claude.json"],
-    ]),
-    locate("codex", [
-      [input.hasCommand("codex"), "codex on PATH"],
-      [present(".codex"), "~/.codex"],
-    ]),
-    locate("opencode", [
-      [input.hasCommand("opencode"), "opencode on PATH"],
-      [exists(opencodeDir), displayHomePath(input.home, opencodeDir)],
-      [present(".opencode"), "~/.opencode"],
-    ]),
-  ];
+/** The file's text, or null when it is missing or blank (both mean "start a new config"). */
+const nonBlank = (text: string | null) => (text !== null && text.trim() !== "" ? text : null);
+const toJson = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
+/** The context-eng entry under `mcpServers` (Claude, Cursor), or undefined. */
+export function mcpServerEntry(text: string | null): unknown {
+  const source = nonBlank(text);
+  const servers = source === null ? undefined : parseJsonObject(source, "MCP config").mcpServers;
+  if (servers === undefined) return undefined;
+  if (!plainObject(servers)) throw new Error("mcpServers must be a JSON object");
+  return servers[PACKAGE_NAME];
 }
 
-function displayHomePath(home: string, file: string): string {
-  const rel = path.relative(home, file);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join("/")}` : file;
+export function upsertMcpJson(existing: string | null, server: JsonObject): string {
+  const source = nonBlank(existing);
+  const root = source === null ? {} : parseJsonObject(source, "MCP config");
+  const servers = plainObject(root.mcpServers) ? root.mcpServers : {};
+  return toJson({ ...root, mcpServers: { ...servers, [PACKAGE_NAME]: server } });
 }
 
 /** True when `mcp.servers` is the V2 server map, not a legacy server that happens to be named "servers". */
@@ -133,365 +83,164 @@ function hasV2Servers(mcp: JsonObject): mcp is JsonObject & { servers: JsonObjec
   return plainObject(mcp.servers) && typeof mcp.servers.type !== "string";
 }
 
-/** The context-eng entry OpenCode would load: V2 `mcp.servers` first, then the legacy direct entry. */
-export function existingOpencodeServer(existing: string | null): { found: boolean; value?: unknown } {
-  if (existing === null || existing.trim() === "") return { found: false };
-  const root = parseJsoncObject(existing, "OpenCode config");
-  if (root.mcp === undefined) return { found: false };
-  if (!plainObject(root.mcp)) throw new Error("mcp must be a JSON object");
-  const mcp = root.mcp;
-  if (hasV2Servers(mcp) && Object.hasOwn(mcp.servers, PACKAGE_NAME)) {
-    return { found: true, value: mcp.servers[PACKAGE_NAME] };
-  }
-  return Object.hasOwn(mcp, PACKAGE_NAME) ? { found: true, value: mcp[PACKAGE_NAME] } : { found: false };
+function opencodeMcp(root: JsonObject): JsonObject | undefined {
+  const { mcp } = root;
+  if (mcp === undefined || plainObject(mcp)) return mcp;
+  throw new Error("mcp must be a JSON object");
+}
+
+/** The context-eng entry OpenCode would load (V2 `mcp.servers` first, then the legacy direct entry), or undefined. */
+export function opencodeServerEntry(text: string | null): unknown {
+  const source = nonBlank(text);
+  const mcp = source === null ? undefined : opencodeMcp(parseJsoncObject(source, "OpenCode config"));
+  if (mcp === undefined) return undefined;
+  if (hasV2Servers(mcp) && mcp.servers[PACKAGE_NAME] !== undefined) return mcp.servers[PACKAGE_NAME];
+  return mcp[PACKAGE_NAME];
 }
 
 /**
- * Writes the server where this file already keeps servers. A file that uses the
- * V2 `mcp.servers` map gets the entry there (and loses any legacy duplicate);
- * otherwise the legacy direct `mcp.<name>` entry is used, which OpenCode V1
- * reads and V2 still accepts and migrates.
+ * Writes the server where this file already keeps servers: into a V2 `mcp.servers`
+ * map (dropping any legacy duplicate), else as the legacy direct `mcp.<name>`
+ * entry, which OpenCode V1 reads and V2 still accepts and migrates.
  */
-export function upsertOpencodeJson(existing: string | null, server: Record<string, unknown>): string {
-  const blank = existing === null || existing.trim() === "";
-  const root: JsonObject = blank
-    ? { $schema: OPENCODE_SCHEMA }
-    : { ...parseJsonObject(existing, "OpenCode config") };
-  if (root.mcp !== undefined && !plainObject(root.mcp)) throw new Error("mcp must be a JSON object");
-  const mcp: JsonObject = plainObject(root.mcp) ? { ...root.mcp } : {};
+export function upsertOpencodeJson(existing: string | null, server: JsonObject): string {
+  const source = nonBlank(existing);
+  const root = source === null ? { $schema: "https://opencode.ai/config.json" } : parseJsonObject(source, "OpenCode config");
+  const mcp: JsonObject = { ...opencodeMcp(root) };
   if (hasV2Servers(mcp)) {
     mcp.servers = { ...mcp.servers, [PACKAGE_NAME]: server };
     delete mcp[PACKAGE_NAME];
   } else {
     mcp[PACKAGE_NAME] = server;
   }
-  root.mcp = mcp;
-  return `${JSON.stringify(root, null, 2)}\n`;
+  return toJson({ ...root, mcp });
 }
 
-export function upsertMcpJson(
-  existing: string | null,
-  serverName: string,
-  server: Record<string, unknown>,
-): string {
-  const root: Record<string, unknown> = existing !== null && existing.trim() !== ""
-    ? { ...parseJsonObject(existing, "MCP config") }
-    : {};
-  const current = root.mcpServers;
-  const servers = plainObject(current) ? { ...current } : {};
-  servers[serverName] = server;
-  root.mcpServers = servers;
-  return `${JSON.stringify(root, null, 2)}\n`;
+const CODEX_HEADER = /^\[\s*mcp_servers\s*\.\s*(?:context-eng|"context-eng"|'context-eng')\s*\](?:\s*#.*)?$/;
+
+/** Line indexes of the `[mcp_servers.context-eng]` table: its header and the first line after it. */
+function codexSection(lines: readonly string[]): { start: number; end: number } | undefined {
+  const start = lines.findIndex((line) => CODEX_HEADER.test(line.trim()));
+  if (start === -1) return undefined;
+  const end = lines.findIndex((line, index) => index > start && /^\s*\[/.test(line));
+  return { start, end: end === -1 ? lines.length : end };
 }
 
-export function upsertTomlSection(existing: string, header: string, body: string[]): string {
-  const title = `[${header}]`;
-  const block = [title, ...body];
+/** The body lines of the Codex server table, or undefined when there is none. */
+export function codexServerLines(text: string): string[] | undefined {
+  const lines = text.split("\n");
+  const section = codexSection(lines);
+  return section === undefined ? undefined : lines.slice(section.start + 1, section.end);
+}
+
+export function upsertCodexServer(existing: string, body: readonly string[]): string {
+  const block = ["[mcp_servers.context-eng]", ...body];
   const source = existing.replace(/\s+$/, "");
   if (source === "") return `${block.join("\n")}\n`;
   const lines = source.split("\n");
-  const section = findTomlSection(lines, title);
-  if (section === undefined) {
-    return `${source}\n\n${block.join("\n")}\n`;
-  }
+  const section = codexSection(lines);
+  if (section === undefined) return `${source}\n\n${block.join("\n")}\n`;
   const next = [...lines.slice(0, section.start), ...block, ...lines.slice(section.end)];
   return `${next.join("\n").replace(/\n{3,}/g, "\n\n")}\n`;
 }
 
-function findTomlSection(lines: string[], title: string): { start: number; end: number } | undefined {
-  const start = lines.findIndex((line) => {
-    const heading = line.trim();
-    if (title === "[mcp_servers.context-eng]") {
-      return /^\[\s*mcp_servers\s*\.\s*(?:context-eng|"context-eng"|'context-eng')\s*\](?:\s*#.*)?$/.test(heading);
-    }
-    return heading === title;
-  });
-  if (start === -1) return undefined;
-  let end = lines.length;
-  for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^\s*\[/.test(lines[index] ?? "")) {
-      end = index;
-      break;
-    }
-  }
-  return { start, end };
+/** What init found in a host config: our exact entry, nothing, or a different entry it must ask before replacing. */
+type McpPlan = { file: string } & ({ entry: "same" } | { entry: "missing" | "different"; next: string });
+
+function jsonPlan(file: string, server: JsonObject): McpPlan {
+  const text = readOptional(file);
+  const entry = mcpServerEntry(text);
+  if (isDeepStrictEqual(entry, server)) return { file, entry: "same" };
+  return { file, entry: entry === undefined ? "missing" : "different", next: upsertMcpJson(text, server) };
 }
 
-export function initialHarnessChoice(ids: readonly HarnessId[]): HarnessChoice {
-  return { ids: [...ids], cursor: 0, selected: ids.map(() => true) };
+function codexPlan(file: string, launch: McpLaunch): McpPlan {
+  const text = readOptional(file) ?? "";
+  const body = [`command = ${JSON.stringify(launch.command)}`, `args = [${launch.args.map((arg) => JSON.stringify(arg)).join(", ")}]`];
+  const current = codexServerLines(text)?.map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
+  if (current?.length === body.length && body.every((line) => current.includes(line))) return { file, entry: "same" };
+  return { file, entry: current === undefined ? "missing" : "different", next: upsertCodexServer(text, body) };
 }
 
-export function applyHarnessChoiceKey(
-  choice: HarnessChoice,
-  key: string,
-): { choice: HarnessChoice; done: boolean } {
-  if (key === "\u0003") throw new Error("Harness prompt aborted");
-  if (key === "\r" || key === "\n") return { choice, done: true };
-  if (key === " ") {
-    const selected = choice.selected.slice();
-    const at = choice.cursor;
-    selected[at] = !selected[at];
-    return { choice: { ...choice, selected }, done: false };
-  }
-  if (key === "\u001b[A" || key === "k") {
-    const cursor = choice.cursor === 0 ? choice.ids.length - 1 : choice.cursor - 1;
-    return { choice: { ...choice, cursor }, done: false };
-  }
-  if (key === "\u001b[B" || key === "j") {
-    const cursor = (choice.cursor + 1) % choice.ids.length;
-    return { choice: { ...choice, cursor }, done: false };
-  }
-  return { choice, done: false };
-}
-
-export function chosenHarnessIds(choice: HarnessChoice): HarnessId[] {
-  return choice.ids.filter((_, index) => choice.selected[index] === true);
-}
-
-export function renderHarnessChoice(choice: HarnessChoice): string {
-  const lines = ["Select harnesses. Space toggles, Enter confirms. All start selected."];
-  choice.ids.forEach((id, index) => {
-    const mark = choice.selected[index] === true ? "x" : " ";
-    const pointer = index === choice.cursor ? ">" : " ";
-    lines.push(`${pointer} [${mark}] ${id}`);
-  });
-  return lines.join("\n");
-}
-
-export function promptHarnessChoice(
-  ids: readonly HarnessId[],
-  io: { input?: NodeJS.ReadStream; output?: NodeJS.WriteStream } = {},
-): Promise<HarnessId[]> {
-  if (ids.length === 0) return Promise.resolve([]);
-  const input = io.input ?? process.stdin;
-  const output = io.output ?? process.stdout;
-  if (!input.isTTY || typeof input.setRawMode !== "function") return Promise.resolve([...ids]);
-  return new Promise((resolve, reject) => {
-    let choice = initialHarnessChoice(ids);
-    let drawn = 0;
-    let pending = "";
-    let settled = false;
-    const paint = () => {
-      const text = renderHarnessChoice(choice);
-      if (drawn > 0) output.write(`\x1b[${drawn}A\x1b[J`);
-      output.write(`${text}\n`);
-      drawn = text.split("\n").length;
-    };
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      input.setRawMode(false);
-      input.pause();
-      input.off("data", onData);
-      fn();
-    };
-    const onData = (chunk: Buffer | string) => {
-      pending += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      while (pending.length > 0) {
-        const key = takeKey(pending);
-        if (key === null) return;
-        pending = pending.slice(key.length);
-        try {
-          const next = applyHarnessChoiceKey(choice, key);
-          choice = next.choice;
-          if (next.done) {
-            finish(() => resolve(chosenHarnessIds(choice)));
-            return;
-          }
-          paint();
-        } catch (error) {
-          const aborted = error instanceof Error ? error : new Error(String(error), { cause: error });
-          finish(() => reject(aborted));
-        }
-      }
-    };
-    paint();
-    input.setRawMode(true);
-    input.resume();
-    input.on("data", onData);
-  });
-}
-
-export async function installDetectedHarnesses(input: {
-  home: string;
-  hasCommand: (name: string) => boolean;
-  exists?: (file: string) => boolean;
-  selected?: readonly HarnessId[];
-  confirmReplace?: (id: HarnessId, file: string) => Promise<boolean> | boolean;
-  durable?: DurableRuntime;
-  platform?: NodeJS.Platform;
-  env?: NodeJS.ProcessEnv;
-}): Promise<HarnessReport> {
-  const launch = mcpLaunch(input.hasCommand, input.durable, input.platform);
-  const exists = input.exists ?? existsSync;
-  const allowed = input.selected === undefined ? null : new Set(input.selected);
-  const harnesses: HarnessWrite[] = [];
-  for (const hit of detectHarnesses(input)) {
-    if (!hit.installed) {
-      harnesses.push(hit);
-      continue;
-    }
-    if (allowed !== null && !allowed.has(hit.id)) {
-      harnesses.push({ ...hit, skipped: true });
-      continue;
-    }
-    try {
-      const result = await writeHarness(hit.id, input.home, launch, exists, input.env, input.confirmReplace);
-      harnesses.push({ ...hit, ...result });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      harnesses.push({ ...hit, error: message });
-    }
-  }
-  return { launch, harnesses };
-}
-
-export function formatHarnessReport(report: HarnessReport): string {
-  const lines = ["Harnesses"];
-  for (const item of report.harnesses) {
-    if (!item.installed) {
-      lines.push(`  ${item.id}: not installed`);
-      continue;
-    }
-    if (item.skipped) {
-      lines.push(`  ${item.id}: installed (${item.via}) - not selected`);
-      continue;
-    }
-    if (item.error) {
-      lines.push(`  ${item.id}: installed (${item.via}) - ${item.error}`);
-      continue;
-    }
-    if (item.preserved) {
-      lines.push(`  ${item.id}: installed (${item.via}) - kept existing setup in ${item.file}`);
-      continue;
-    }
-    if (item.unchanged) {
-      lines.push(`  ${item.id}: installed (${item.via}) - already configured in ${item.file}`);
-      continue;
-    }
-    lines.push(`  ${item.id}: installed (${item.via}) -> ${item.file}`);
-  }
-  lines.push(`  server: ${report.launch.command} ${report.launch.args.join(" ")}`);
-  if (usesPackageRunner(report.launch)) lines.push(NPX_FALLBACK_WARNING);
-  return lines.join("\n");
-}
-
-function takeKey(pending: string): string | null {
-  if (!pending.startsWith("\u001b")) return pending.slice(0, 1);
-  if (pending.length === 1) return null;
-  if (pending[1] !== "[") return pending.slice(0, 1);
-  if (pending.length < 3) return null;
-  return pending.slice(0, 3);
-}
-
-function locate(id: HarnessId, checks: Array<[boolean, string]>): HarnessHit {
-  const found = checks.find(([ok]) => ok);
-  if (!found) return { id, installed: false, via: "not installed" };
-  return { id, installed: true, via: found[1] };
-}
-
-type HarnessWriteResult = Pick<HarnessWrite, "file" | "unchanged" | "preserved">;
-type ConfirmReplace = (id: HarnessId, file: string) => Promise<boolean> | boolean;
-
-/** The config files OpenCode reads in one directory, in the order init prefers them. */
-export function opencodeConfigFiles(dir: string): [json: string, jsonc: string] {
-  return [path.join(dir, "opencode.json"), path.join(dir, "opencode.jsonc")];
-}
-
-/** The global OpenCode config file init edits: opencode.json, else an existing opencode.jsonc. */
-export function opencodeConfigFile(
-  home: string, exists: (file: string) => boolean = existsSync, env?: NodeJS.ProcessEnv,
-): string {
-  const [json, jsonc] = opencodeConfigFiles(opencodeConfigDir(home, env));
-  return !exists(json) && exists(jsonc) ? jsonc : json;
-}
-
-async function writeOpencode(
-  home: string,
-  launch: McpLaunch,
-  exists: (file: string) => boolean,
-  env?: NodeJS.ProcessEnv,
-  confirmReplace?: ConfirmReplace,
-): Promise<HarnessWriteResult> {
-  const file = opencodeConfigFile(home, exists, env);
+function opencodePlan(file: string, launch: McpLaunch): McpPlan {
   const server = { type: "local", command: [launch.command, ...launch.args] };
-  const existing = exists(file) ? readFileSync(file, "utf8") : null;
-  const current = existingOpencodeServer(existing);
+  const text = readOptional(file);
+  const entry = opencodeServerEntry(text);
   // Only the launch is init's; settings such as disabled, timeout or environment belong to the user.
-  const local = current.found && plainObject(current.value) && current.value.type === "local" ? current.value : undefined;
-  if (local !== undefined && isDeepStrictEqual(local.command, server.command)) return { file, unchanged: true };
+  const local = plainObject(entry) && entry.type === "local" ? entry : undefined;
+  if (local !== undefined && isDeepStrictEqual(local.command, server.command)) return { file, entry: "same" };
   // OpenCode allows comments and trailing commas in .json and .jsonc alike;
   // rewriting the file would delete them, so ask for a hand edit instead.
-  if (existing !== null && stripJsonc(existing) !== existing) {
+  if (text !== null && stripJsonc(text) !== text) {
     throw new Error("config has comments or trailing commas, which init would delete; add the server by hand under " +
       `"mcp": ${JSON.stringify({ [PACKAGE_NAME]: server })}`);
   }
-  if (current.found && await confirmReplace?.("opencode", file) !== true) return { file, preserved: true };
-  writeConfigAtomically(file, upsertOpencodeJson(existing, { ...local, ...server }));
-  return { file };
+  return { file, entry: entry === undefined ? "missing" : "different", next: upsertOpencodeJson(text, { ...local, ...server }) };
 }
 
-async function writeHarness(
-  id: HarnessId,
-  home: string,
-  launch: McpLaunch,
-  exists: (file: string) => boolean,
-  env?: NodeJS.ProcessEnv,
-  confirmReplace?: ConfirmReplace,
-): Promise<HarnessWriteResult> {
-  if (id === "codex") return writeCodex(home, launch, exists, confirmReplace);
-  if (id === "opencode") return writeOpencode(home, launch, exists, env, confirmReplace);
-  const file = id === "cursor"
-    ? path.join(home, ".cursor", "mcp.json")
-    : path.join(home, ".claude.json");
-  const server = id === "claude"
-    ? { type: "stdio", command: launch.command, args: launch.args }
-    : { command: launch.command, args: launch.args };
-  const existing = exists(file) ? readFileSync(file, "utf8") : null;
-  const current = existingMcpServer(existing);
-  if (current.found) {
-    if (isDeepStrictEqual(current.value, server)) return { file, unchanged: true };
-    if (await confirmReplace?.(id, file) !== true) return { file, preserved: true };
+function mcpPlan(id: HostId, home: string, launch: McpLaunch, env: NodeJS.ProcessEnv | undefined): McpPlan {
+  const mcp = HOST_SPECS[id].mcp;
+  switch (mcp.format) {
+    case "json": return jsonPlan(path.join(home, mcp.file), mcp.server(launch));
+    case "toml": return codexPlan(path.join(home, mcp.file), launch);
+    case "opencode": return opencodePlan(opencodeConfigFile(home, env), launch);
+    default: return assertNever(mcp);
   }
-  writeConfigAtomically(file, upsertMcpJson(existing, PACKAGE_NAME, server));
-  return { file };
 }
 
-function existingMcpServer(existing: string | null): { found: boolean; value?: unknown } {
-  if (existing === null || existing.trim() === "") return { found: false };
-  const servers = parseJsonObject(existing, "MCP config").mcpServers;
-  if (servers === undefined) return { found: false };
-  if (!plainObject(servers)) throw new Error("mcpServers must be a JSON object");
-  return Object.hasOwn(servers, PACKAGE_NAME)
-    ? { found: true, value: servers[PACKAGE_NAME] }
-    : { found: false };
+interface InstallInput {
+  home: string;
+  hits: readonly HostHit[];
+  selected: readonly HostId[];
+  hasCommand: (name: string) => boolean;
+  confirmReplace?: (id: HostId, file: string) => Promise<boolean> | boolean;
+  durable?: DurableRuntime;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
 }
 
-async function writeCodex(
-  home: string,
-  launch: McpLaunch,
-  exists: (file: string) => boolean,
-  confirmReplace?: ConfirmReplace,
-): Promise<HarnessWriteResult> {
-  const file = path.join(home, ".codex", "config.toml");
-  const existing = exists(file) ? readFileSync(file, "utf8") : "";
-  const args = launch.args.map((arg) => JSON.stringify(arg)).join(", ");
-  const body = [
-    `command = ${JSON.stringify(launch.command)}`,
-    `args = [${args}]`,
-  ];
-  const lines = existing.split("\n");
-  const section = findTomlSection(lines, "[mcp_servers.context-eng]");
-  if (section !== undefined) {
-    const current = lines.slice(section.start + 1, section.end)
-      .map((line) => line.trim())
-      .filter((line) => line !== "" && !line.startsWith("#"));
-    if (current.length === body.length && body.every((line) => current.includes(line))) {
-      return { file, unchanged: true };
-    }
-    if (await confirmReplace?.("codex", file) !== true) return { file, preserved: true };
+/** Registers the MCP server in every detected, selected host. A failure in one host does not stop the others. */
+export async function installHosts(input: InstallInput): Promise<HostReport> {
+  const launch = mcpLaunch(input.hasCommand, input.durable, input.platform);
+  const hosts: HostOutcome[] = [];
+  // One at a time: confirmReplace may prompt on the terminal.
+  for (const hit of input.hits) hosts.push(await installHost(hit, launch, input));
+  return { launch, hosts };
+}
+
+async function installHost(hit: HostHit, launch: McpLaunch, input: InstallInput): Promise<HostOutcome> {
+  if (!hit.installed) return { id: hit.id, status: "not_installed" };
+  const { id, via } = hit;
+  if (!input.selected.includes(id)) return { id, via, status: "not_selected" };
+  try {
+    const plan = mcpPlan(id, input.home, launch, input.env);
+    if (plan.entry === "same") return { id, via, status: "unchanged", file: plan.file };
+    const replace = plan.entry === "missing" || await input.confirmReplace?.(id, plan.file) === true;
+    if (!replace) return { id, via, status: "kept", file: plan.file };
+    writeConfigAtomically(plan.file, plan.next);
+    return { id, via, status: "written", file: plan.file };
+  } catch (error) {
+    return { id, via, status: "failed", error: errorMessage(error) };
   }
-  const next = upsertTomlSection(existing, "mcp_servers.context-eng", body);
-  writeConfigAtomically(file, next);
-  return { file };
+}
+
+function describeOutcome(item: HostOutcome): string {
+  switch (item.status) {
+    case "not_installed": return "not installed";
+    case "not_selected": return `installed (${item.via}) - not selected`;
+    case "failed": return `installed (${item.via}) - ${item.error}`;
+    case "kept": return `installed (${item.via}) - kept existing setup in ${item.file}`;
+    case "unchanged": return `installed (${item.via}) - already configured in ${item.file}`;
+    case "written": return `installed (${item.via}) -> ${item.file}`;
+    default: return assertNever(item);
+  }
+}
+
+export function formatHostReport(report: HostReport): string {
+  return [
+    "Harnesses",
+    ...report.hosts.map((item) => `  ${item.id}: ${describeOutcome(item)}`),
+    `  server: ${report.launch.command} ${report.launch.args.join(" ")}`,
+    ...(usesPackageRunner([report.launch.command, ...report.launch.args]) ? [NPX_FALLBACK_WARNING] : []),
+  ].join("\n");
 }

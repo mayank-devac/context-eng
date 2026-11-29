@@ -2,9 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { installOpencodeCommand, opencodeCommandsDir } from "../../src/hosts/opencode.js";
+import { installOpencodeCommand } from "../../src/hosts/opencode.js";
 import { resolveProjectPath } from "../../src/memory/paths.js";
-import { fillTemplate } from "../../src/hosts/postsession.js";
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -14,24 +13,6 @@ function tempDir(): string {
 }
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-describe("opencodeCommandsDir", () => {
-  it("uses the global config dir or the project's .opencode/commands", () => {
-    const home = tempDir();
-    const project = tempDir();
-    expect(opencodeCommandsDir({ scope: "global", home, projectPath: project, env: {} }))
-      .toBe(path.join(home, ".config", "opencode", "commands"));
-    expect(opencodeCommandsDir({ scope: "project", home, projectPath: project, env: {} }))
-      .toBe(path.join(resolveProjectPath(project), ".opencode", "commands"));
-  });
-});
-
-describe("fillTemplate", () => {
-  it("inserts values literally, even ones containing $ replacement patterns", () => {
-    expect(fillTemplate("A {{x}} B {{y}} {{missing}}", { x: "cost $& and $$5 $' $`", y: "ok" }))
-      .toBe("A cost $& and $$5 $' $` B ok {{missing}}");
-  });
 });
 
 describe("installOpencodeCommand", () => {
@@ -59,6 +40,12 @@ describe("installOpencodeCommand", () => {
     expect(content).toContain("memory_create");
     expect(content).toContain("OpenCode session");
     expect(content).not.toContain("{{");
+  });
+
+  it("uses $XDG_CONFIG_HOME for the global commands folder", () => {
+    const xdg = tempDir();
+    const options = { name: "recall" as const, enabled: true, scope: "global" as const, home: tempDir(), projectPath: tempDir() };
+    expect(installOpencodeCommand({ ...options, env: { XDG_CONFIG_HOME: xdg } })).toEqual([path.join(xdg, "opencode", "commands", "recall.md")]);
   });
 
   it("refuses to overwrite a user's own command and leaves it when disabling", () => {

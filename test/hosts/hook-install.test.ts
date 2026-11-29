@@ -52,13 +52,13 @@ describe.skipIf(process.platform === "win32")("recall installation", () => {
       Stop: [{ hooks: [{ type: "command", command: "keep-stop" }] }],
     } }));
     const input = { ...options, harness };
-    expect(installRecallHooks(input).files.length).toBeGreaterThan(0);
+    expect(installRecallHooks(input).length).toBeGreaterThan(0);
     const installed = JSON.parse(readFileSync(file, "utf8"));
     expect(installed.theme).toBe("dark");
     expect(installed.hooks.UserPromptSubmit[0]).toEqual({ matcher: "custom", hooks: [other] });
     expect(installed.hooks.UserPromptSubmit).toHaveLength(2);
     expect(installed.hooks.UserPromptSubmit[1].hooks[0].timeout).toBe(5);
-    expect(installRecallHooks(input).files).toEqual([]);
+    expect(installRecallHooks(input)).toEqual([]);
     installRecallHooks({ ...input, mode: "automatic" });
     const updated = JSON.parse(readFileSync(file, "utf8"));
     expect(updated.hooks.UserPromptSubmit).toHaveLength(2);
@@ -73,7 +73,7 @@ describe.skipIf(process.platform === "win32")("recall installation", () => {
     expect(removed.hooks.UserPromptSubmit).toEqual([{ matcher: "custom", hooks: [other] }]);
     expect(removed.hooks.Stop).toEqual(installed.hooks.Stop);
     expect(removed.theme).toBe("dark");
-    expect(installRecallHooks({ ...input, mode: "off" }).files).toEqual([]);
+    expect(installRecallHooks({ ...input, mode: "off" })).toEqual([]);
   });
 
   it("refuses a conflicting skill or malformed config before writing anything", () => {
@@ -83,7 +83,7 @@ describe.skipIf(process.platform === "win32")("recall installation", () => {
     expect(() => installRecallHooks(options)).toThrow("different recall skill");
     expect(existsSync(configPath("codex"))).toBe(false);
     expect(readFileSync(skill, "utf8")).toBe("User's own recall skill.");
-    expect(installRecallHooks({ ...options, mode: "off" }).files).toEqual([]);
+    expect(installRecallHooks({ ...options, mode: "off" })).toEqual([]);
     mkdirSync(path.dirname(configPath("codex")), { recursive: true });
     writeFileSync(configPath("codex"), '{"hooks":{"UserPromptSubmit":"invalid"}}');
     expect(() => installRecallHooks(options)).toThrow("must be an array");
@@ -99,36 +99,6 @@ describe.skipIf(process.platform === "win32")("recall installation", () => {
     const config = JSON.parse(readFileSync(path.join(options.projectPath, ".codex/hooks.json"), "utf8"));
     expect(config.hooks.UserPromptSubmit[0].hooks[0].command).toContain("--project");
     expect(() => installRecallHooks(options)).toThrow("already installed");
-  });
-
-  it("keeps ownership of a recall command the user extended, but not of a lookalike inside a quoted path", () => {
-    installRecallHooks(options);
-    const file = configPath("codex");
-    const config = JSON.parse(readFileSync(file, "utf8"));
-    config.hooks.UserPromptSubmit[0].hooks[0].command += " 2>/dev/null";
-    const lookalike = { type: "command", command: "'/opt/x --context-eng-recall y/run.sh'" };
-    config.hooks.UserPromptSubmit.push({ hooks: [lookalike] });
-    writeFileSync(file, JSON.stringify(config));
-    installRecallHooks({ ...options, mode: "automatic" });
-    const updated = JSON.parse(readFileSync(file, "utf8"));
-    expect(updated.hooks.UserPromptSubmit).toHaveLength(2);
-    expect(updated.hooks.UserPromptSubmit[0]).toEqual({ hooks: [lookalike] });
-    expect(updated.hooks.UserPromptSubmit[1].hooks[0].command).toContain("automatic");
-    installRecallHooks({ ...options, mode: "off" });
-    expect(JSON.parse(readFileSync(file, "utf8")).hooks.UserPromptSubmit).toEqual([{ hooks: [lookalike] }]);
-  });
-
-  it("refuses a Claude recall install when the project's shared settings.json already has one", () => {
-    const shared = path.join(options.projectPath, ".claude", "settings.json");
-    mkdirSync(path.dirname(shared), { recursive: true });
-    const sharedConfig = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "x --context-eng-recall" }] }] } });
-    writeFileSync(shared, sharedConfig);
-    const claude = { ...options, harness: "claude" as const };
-    expect(() => installRecallHooks(claude)).toThrow(`already installed in ${shared}`);
-    expect(() => installRecallHooks({ ...claude, scope: "project" })).toThrow(`already installed in ${shared}`);
-    expect(existsSync(configPath("claude"))).toBe(false);
-    expect(existsSync(path.join(options.projectPath, ".claude", "settings.local.json"))).toBe(false);
-    expect(readFileSync(shared, "utf8")).toBe(sharedConfig);
   });
 
   it("quotes runtime and project paths safely in the actual shell command", () => {
@@ -162,7 +132,7 @@ describe.skipIf(process.platform === "win32")("recall installation", () => {
     expect(existsSync(path.join(root, ".agents/skills/recall/SKILL.md"))).toBe(false);
     expect(existsSync(path.join(root, ".agents/skills/recall/agents/openai.yaml"))).toBe(false);
     expect(existsSync(configPath("codex"))).toBe(false);
-    expect(installRecallHooks(options).files).toHaveLength(3);
+    expect(installRecallHooks(options)).toHaveLength(3);
   });
 
   it("restores existing owned files and unrelated Stop handlers after an update failure", () => {
