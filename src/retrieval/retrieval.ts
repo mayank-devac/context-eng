@@ -1,5 +1,6 @@
 import { MAX_JEV_EVALUATE_COUNT } from "../memory/categories.js";
-import { budgetHits, round, sortHits, type Engine, type SearchHit, type SearchInput, type SearchResult } from "../memory/engine.js";
+import type { Engine } from "../memory/engine.js";
+import { budgetHits, round, sortHits, totalTokens, type SearchHit, type SearchInput, type SearchResult } from "../memory/search.js";
 import { TypeSafeError, type RelevanceEvaluator } from "./typesafe.js";
 
 /** Jev keeps a memory only when its score is strictly above this. */
@@ -71,11 +72,19 @@ async function applyRelevanceGate(result: SearchResult, evaluator: RelevanceEval
     result: {
       ...result,
       hits,
-      total_tokens: hits.reduce((sum, hit) => sum + hit.tokens, 0),
+      total_tokens: totalTokens(hits),
       rejected_count: result.hits.length - approved.length,
       ...(message === undefined ? {} : { message }),
     },
     scores: new Map(scored.map(({ hit, score }) => [hit.id, score])),
+  };
+}
+
+/** Where a memory comes from and when it last changed, as both memory_search and the recall hook show it. */
+export function memoryProvenance(hit: SearchHit, projectPath: string | undefined): { project: string; updated: string } {
+  return {
+    project: hit.scope === "global" ? "global" : projectPath ?? "unbound",
+    updated: new Date(hit.updated_at * 1000).toISOString(),
   };
 }
 
@@ -86,8 +95,7 @@ export function renderMemoryContext(outcome: RetrievalOutcome, projectPath: stri
     ? `retrieval: small · eligible ${eligible}`
     : `retrieval: large · ${Math.min(retrieval.candidate_count, MAX_JEV_EVALUATE_COUNT)} candidates · ${retrieval.channels.join("+") || "none"}`;
   const context = hits.map((hit) => {
-    const project = hit.scope === "global" ? "global" : projectPath ?? "unbound";
-    const updated = new Date(hit.updated_at * 1000).toISOString();
+    const { project, updated } = memoryProvenance(hit, projectPath);
     return `[last updated: ${updated} | category: ${hit.category} | project: ${project}]\n${hit.content}`;
   }).join("\n\n");
   const message = outcome.kind === "evaluated" ? outcome.result.message : undefined;

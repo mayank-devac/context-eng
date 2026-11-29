@@ -1,12 +1,9 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { POSTSESSION_OWNER, RECALL_OWNER } from "../constants/strings.js";
-import { promptPath } from "../lib/package-root.js";
+import { readPrompt } from "../lib/package-root.js";
 import { installOwnedFiles, type ScopeOptions, scopeBase } from "./owned-files.js";
-import { fillTemplate, postsessionInstructions } from "./postsession.js";
+import { renderPostsession } from "./postsession.js";
 import { HOST_SPECS } from "./specs.js";
-
-export { opencodeRulesFile, type OpencodeRulesFile } from "./specs.js";
 
 // OpenCode has no shell prompt hook, so recall and postsession are installed as
 // custom commands (markdown templates) that ask the model to use the MCP tools.
@@ -21,8 +18,8 @@ const PROJECT_BINDING = "Resolve the root of the project open in this OpenCode s
   "never reuse another project's binding.";
 
 function template(name: CommandName): string {
-  const text = readFileSync(promptPath(name, "opencode", `${name}.md`), "utf8");
-  return name === "recall" ? text : fillTemplate(text, { instructions: postsessionInstructions(), project_binding: PROJECT_BINDING });
+  const text = readPrompt(name, "opencode", `${name}.md`);
+  return name === "recall" ? text : renderPostsession(text, PROJECT_BINDING);
 }
 
 /** Installs (or with enabled false, removes) one owned OpenCode command file. Returns the files changed. */

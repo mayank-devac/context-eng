@@ -1,12 +1,13 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { MARKER_END, MARKER_START } from "../constants/strings.js";
 import { readOptional } from "../lib/fs.js";
-import { promptPath } from "../lib/package-root.js";
+import { readPrompt } from "../lib/package-root.js";
 import { HOST_SPECS, opencodeRulesFile } from "../hosts/specs.js";
 import { resolveProjectPath } from "../memory/paths.js";
-import type { PointerHost, RuleScope } from "./commands.js";
+import type { ScopeChoice } from "../memory/categories.js";
+import type { PointerHost } from "./commands.js";
 
 // The "pointer" is the marked instructions block init writes into each host's
 // rules file (AGENTS.md, CLAUDE.md, Cursor .mdc rules). Where each host keeps
@@ -21,7 +22,7 @@ const FRONTMATTER = /^---\n[\s\S]*?\n---\n/;
 
 /** The instructions block from system_prompts/AGENTS.md, with MCP tool names. */
 export function agentPointerBlock(): string {
-  const raw = readFileSync(promptPath("AGENTS.md"), "utf8");
+  const raw = readPrompt("AGENTS.md");
   const block = markedBlock(raw);
   const inner = block === undefined ? raw : raw.slice(block.from + MARKER_START.length, block.to - MARKER_END.length);
   const toolNames = inner.replace(/memory\.(search|create|delete|edit|map|promote|demote)\b/g, "memory_$1").trim();
@@ -102,7 +103,7 @@ export function writeGlobalPointer(host: PointerHost, block: string, place: Poin
 export function writePointers(
   hosts: readonly PointerHost[],
   block: string,
-  options: { scope: RuleScope; project: string | undefined } & PointerPlace,
+  options: { scope: ScopeChoice; project: string | undefined } & PointerPlace,
 ): string[] {
   return hosts.flatMap((host) => {
     const { rules } = HOST_SPECS[host];

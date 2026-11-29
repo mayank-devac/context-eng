@@ -9,13 +9,12 @@ import path from "node:path";
 /** Report, menu and detection order. */
 export const HOST_IDS = ["cursor", "claude", "codex", "opencode"] as const;
 export type HostId = (typeof HOST_IDS)[number];
-export type InstallScope = "global" | "project";
+export type { Scope as InstallScope } from "../memory/categories.js";
+import type { Scope as InstallScope } from "../memory/categories.js";
 export interface McpLaunch { command: string; args: string[] }
 type HomeFile = (home: string, env: NodeJS.ProcessEnv) => string;
 
-interface HostSpec<Id extends HostId> {
-  label: string;
-  onlyFlag: `${Id}-only`;
+interface HostSpec {
   detect: { command: string; paths: (home: string, env: NodeJS.ProcessEnv) => string[] };
   /** The MCP config file (relative to home); harness.ts has one reader and writer per format. */
   mcp:
@@ -38,16 +37,12 @@ const RULE_FILE = "context-eng-memory";
 
 export const HOST_SPECS = {
   cursor: {
-    label: "Cursor",
-    onlyFlag: "cursor-only",
     detect: { command: "cursor", paths: (home) => [path.join(home, ".cursor")] },
     mcp: { format: "json", file: ".cursor/mcp.json", alsoInProject: true, server: ({ command, args }) => ({ command, args }) },
     rules: { global: (home) => path.join(home, ".cursor", "rules", `${RULE_FILE}.mdc`), project: `.cursor/rules/${RULE_FILE}.mdc`, frontmatter: true },
     memory: { kind: "none" },
   },
   claude: {
-    label: "Claude Code",
-    onlyFlag: "claude-only",
     detect: { command: "claude", paths: (home) => [path.join(home, ".claude"), path.join(home, ".claude.json")] },
     mcp: { format: "json", file: ".claude.json", alsoInProject: false, server: ({ command, args }) => ({ type: "stdio", command, args }) },
     rules: { global: (home) => path.join(home, ".claude", "CLAUDE.md"), project: `.claude/rules/${RULE_FILE}.md` },
@@ -57,8 +52,6 @@ export const HOST_SPECS = {
     },
   },
   codex: {
-    label: "Codex",
-    onlyFlag: "codex-only",
     detect: { command: "codex", paths: (home) => [path.join(home, ".codex")] },
     mcp: { format: "toml", file: ".codex/config.toml" },
     rules: { global: (home) => path.join(home, ".codex", "AGENTS.md") },
@@ -68,15 +61,21 @@ export const HOST_SPECS = {
     },
   },
   opencode: {
-    label: "OpenCode",
-    onlyFlag: "opencode-only",
     detect: { command: "opencode", paths: (home, env) => [opencodeConfigDir(home, env), path.join(home, ".opencode")] },
     mcp: { format: "opencode" },
     rules: { global: (home, env) => opencodeRulesFile(home, env).file },
     // OpenCode has no shell prompt hook, so recall and postsession are custom commands instead.
     memory: { kind: "commands", global: (home, env) => path.join(opencodeConfigDir(home, env), "commands"), project: ".opencode/commands" },
   },
-} as const satisfies { [Id in HostId]: HostSpec<Id> };
+} as const satisfies Record<HostId, HostSpec>;
+
+type MemoryKind<Id extends HostId> = (typeof HOST_SPECS)[Id]["memory"]["kind"];
+/** Hosts with shell prompt hooks, which take recall hooks and postsession skills (Claude Code, Codex). */
+export type RecallHarness = { [Id in HostId]: MemoryKind<Id> extends "hooks" ? Id : never }[HostId];
+/** Hosts `init --recall` / `--postsession` can set up: the prompt-hook hosts plus OpenCode's commands. */
+export type SetupHost = { [Id in HostId]: MemoryKind<Id> extends "none" ? never : Id }[HostId];
+export const RECALL_HARNESSES = HOST_IDS.filter((id): id is RecallHarness => HOST_SPECS[id].memory.kind === "hooks");
+export const SETUP_HOSTS = HOST_IDS.filter((id): id is SetupHost => HOST_SPECS[id].memory.kind !== "none");
 
 export type HostHit = { id: HostId; installed: true; via: string } | { id: HostId; installed: false };
 

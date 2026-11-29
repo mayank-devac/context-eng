@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,4 +15,9 @@ export function packageRoot(): string {
 /** Absolute path of a file under system_prompts/. */
 export function promptPath(...parts: string[]): string {
   return path.join(packageRoot(), "system_prompts", ...parts);
+}
+
+/** The text of a file under system_prompts/. */
+export function readPrompt(...parts: string[]): string {
+  return readFileSync(promptPath(...parts), "utf8");
 }

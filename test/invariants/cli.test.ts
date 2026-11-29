@@ -6,9 +6,9 @@ import {
   planRecall,
   recallContext,
   renderRecallContext,
-  type RecallHarness,
   type RecalledMemory,
 } from "../../src/hosts/recall-hook.js";
+import type { RecallHarness } from "../../src/hosts/specs.js";
 import { approxTokens } from "../../src/memory/tokens.js";
 
 const harness = fc.constantFrom<RecallHarness>("claude", "codex");

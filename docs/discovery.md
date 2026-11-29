@@ -56,7 +56,7 @@ SQLite (one database per category, FTS5 search) and exposes them over MCP and a 
 ### Duplication
 
 - Facts about each host are spread over `harness.ts`, `cli.ts`, `hooks.ts`, `hook-install.ts`
-  and `postsession.ts` as `id === "..."` checks (see `issue.md`).
+  and `postsession.ts` as `id === "..."` checks (see `docs/history/issue.md`).
 - Skill folder and file names per host: in `hook-install.ts` and in `postsession.ts`.
 - Codex TOML section lookup: in `harness.ts` and in `doctor.ts`.
 - `mcpServers` lookup: in `harness.ts` and in `doctor.ts`.

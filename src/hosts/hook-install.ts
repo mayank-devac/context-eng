@@ -1,14 +1,13 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { RECALL_OWNER, RECALL_OWNER_FLAG } from "../constants/strings.js";
 import { errorMessage } from "../lib/errors.js";
-import { readOptional } from "../lib/fs.js";
-import { type JsonObject, parseJsonObject, plainObject } from "../lib/json-config.js";
-import { packageRoot, promptPath } from "../lib/package-root.js";
+import { isFile, readOptional } from "../lib/fs.js";
+import { type JsonObject, parseJsonObject, plainObject, toJson } from "../lib/json-config.js";
+import { packageRoot, readPrompt } from "../lib/package-root.js";
 import { resolveProjectPath } from "../memory/paths.js";
 import { installOwnedFiles, type ScopeOptions, scopeBase } from "./owned-files.js";
-import { HOOK_TIMEOUT_SECONDS, type RecallHarness, type RecallMode } from "./recall-hook.js";
-import { HOST_SPECS } from "./specs.js";
+import { HOOK_TIMEOUT_SECONDS, type RecallMode } from "./recall-hook.js";
+import { HOST_SPECS, type RecallHarness } from "./specs.js";
 
 // Recall is a prompt hook plus a skill in Claude Code and Codex. The hook-config
 // helpers are shared with postsession, which only removes a legacy Stop hook.
@@ -67,7 +66,7 @@ export function mergeCommandHookConfig(existing: string | null, command: string 
   if (kept.length === 0) delete nextHooks[eventName];
   const next: JsonObject = { ...root, hooks: nextHooks };
   if (Object.keys(nextHooks).length === 0) delete next.hooks;
-  return `${JSON.stringify(next, null, 2)}\n`;
+  return toJson(next);
 }
 
 export function currentHookRuntime(): HookRuntime {
@@ -92,7 +91,7 @@ export function validateDurableRuntime(runtime: HookRuntime): void {
     throw new Error("The current runtime is in a temporary package cache. Install context-eng globally, then rerun hook setup.");
   }
   for (const file of [runtime.nodePath, runtime.entryPath]) {
-    if (!path.isAbsolute(file) || !existsSync(file) || !statSync(file).isFile()) throw new Error(`Hooks need a durable, existing runtime file: ${file}`);
+    if (!path.isAbsolute(file) || !isFile(file)) throw new Error(`Hooks need a durable, existing runtime file: ${file}`);
   }
 }
 
@@ -121,7 +120,7 @@ export function skillFiles(harness: RecallHarness, base: string, skill: string, 
   const { skills, skillFiles: names } = HOST_SPECS[harness].memory;
   return names.map((name) => ({
     file: path.join(base, skills, skill, name),
-    render: () => render(readFileSync(promptPath(skill, harness, name), "utf8")),
+    render: () => render(readPrompt(skill, harness, name)),
   }));
 }
 

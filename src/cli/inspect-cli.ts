@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { errorMessage } from "../lib/errors.js";
-import { plainObject } from "../lib/json-config.js";
+import { plainObject, toJson } from "../lib/json-config.js";
 import { Engine, EngineError, type SearchInput } from "../memory/engine.js";
 import { renderSearchInspection, runSearchInspection } from "../retrieval/inspect.js";
 import { loadTypeSafeEvaluator } from "../retrieval/typesafe.js";
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
   const engine = new Engine({ projectPath: values.project ?? "." });
   try {
     const report = await runSearchInspection(engine, input, values.jev ? await loadTypeSafeEvaluator() : undefined);
-    process.stdout.write(values.json ? `${JSON.stringify(report, null, 2)}\n` : renderSearchInspection(report));
+    process.stdout.write(values.json ? toJson(report) : renderSearchInspection(report));
   } finally {
     engine.close();
   }

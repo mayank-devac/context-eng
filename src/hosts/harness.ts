@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { PACKAGE_NAME } from "../constants/strings.js";
 import { assertNever, errorMessage } from "../lib/errors.js";
 import { readOptional, writeConfigAtomically } from "../lib/fs.js";
-import { type JsonObject, parseJsonObject, parseJsoncObject, plainObject, stripJsonc } from "../lib/json-config.js";
+import { type JsonObject, parseJsonObject, parseJsoncObject, plainObject, stripJsonc, toJson } from "../lib/json-config.js";
 import { HOST_SPECS, type HostHit, type HostId, type McpLaunch, opencodeConfigFile } from "./specs.js";
 
 // `init` registers the context-eng MCP server in each selected host's config.
@@ -56,7 +56,6 @@ export function usesPackageRunner(launch: readonly string[]): boolean {
 
 /** The file's text, or null when it is missing or blank (both mean "start a new config"). */
 const nonBlank = (text: string | null) => (text !== null && text.trim() !== "" ? text : null);
-const toJson = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 /** The context-eng entry under `mcpServers` (Claude, Cursor), or undefined. */
 export function mcpServerEntry(text: string | null): unknown {

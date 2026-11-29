@@ -21,6 +21,9 @@ export const AUTO_PROMOTE: ReadonlySet<string> = new Set([
 ]);
 
 export type Scope = "global" | "project";
+/** A scope filter that may also mean "both scopes". */
+export const SCOPE_CHOICES = ["global", "project", "both"] as const;
+export type ScopeChoice = (typeof SCOPE_CHOICES)[number];
 /** Whose memories a store holds: the user's global notes or one project's. */
 export type ScopeOwner = { scope: "global" } | { scope: "project"; projectKey: string; projectPath: string };
 

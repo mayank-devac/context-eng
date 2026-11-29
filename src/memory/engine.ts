@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { isDirectory } from "../lib/fs.js";
 import path from "node:path";
 import {
   AUTO_PROMOTE, MAX_FILTER_VALUE_LENGTH, MAX_FILTER_VALUES, MAX_TOKENS, STAGING, canonicalCategory, displayCategory,
@@ -20,12 +21,8 @@ import {
 import { hasMultipleSentences, normalizeLabel, normalizeLabels } from "./text.js";
 import { approxTokens } from "./tokens.js";
 
-export { EngineError, budgetHits, round, sortHits } from "./search.js";
-export type {
-  EngineErrorCode, ListFilter, MatchMode, SearchFilters, SearchHints, SearchHit, SearchInput, SearchResult, SearchSort,
-  TimeFilter,
-} from "./search.js";
-export type { Memory } from "./db.js";
+export { EngineError } from "./search.js";
+export type { EngineErrorCode, SearchHit, SearchInput, SearchResult } from "./search.js";
 
 export interface CreateInput {
   scope: Scope;
@@ -157,7 +154,7 @@ export class Engine {
 
   bind(projectPath: string): BindResult {
     const resolved = resolveProjectPath(projectPath);
-    if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
+    if (!isDirectory(resolved)) {
       throw new EngineError("INVALID_PROJECT_PATH", `project path must be an existing directory: ${resolved}`);
     }
     const layout = layoutFor(resolved, this.globalLayout.home);
@@ -168,7 +165,7 @@ export class Engine {
         this.binding = { kind: "unbound" };
       }
       this.openProject(layout);
-      this.refreshMaps();
+      this.refreshMaps([this.bound().store]);
     }
     return {
       projectPath: layout.projectPath,
@@ -201,7 +198,7 @@ export class Engine {
       insertRow(db, row);
       writeLabels(db, row);
     })();
-    this.refreshMaps();
+    this.refreshMaps([store]);
     const { binding } = this;
     return {
       memory: toMemory(row, store.scope),
@@ -236,7 +233,7 @@ export class Engine {
       next.chat_id = AUTO_PROMOTE.has(to.record.canonical) ? null : STAGING;
       moveRow(from, to, next);
     }
-    this.refreshMaps();
+    this.refreshMaps([from.store]);
     return toMemory(next, from.store.scope);
   }
 
@@ -260,12 +257,12 @@ export class Engine {
   }
 
   delete(category: Category | undefined, target: MemorySelector): { id: string; deleted: true } {
-    const { db, row } = this.locate(category, target);
+    const { db, row, store } = this.locate(category, target);
     if (row.chat_id !== STAGING) {
       throw new EngineError("NOT_STAGING", `memory ${row.id} is promoted; use memory_demote first`);
     }
     db.prepare(`DELETE FROM memories WHERE id = ?`).run(row.id);
-    this.refreshMaps();
+    this.refreshMaps([store]);
     return { id: row.id, deleted: true };
   }
 
@@ -287,6 +284,7 @@ export class Engine {
   map(): MemoryMapResult;
   map(scope: "global"): { global: MapIndex };
   map(scope: "project"): { project: MapIndex };
+  map(scope?: Scope): Partial<MemoryMapResult>;
   map(scope?: Scope): Partial<MemoryMapResult> {
     return Object.fromEntries(this.stores(scope).map((store) => [store.scope, this.index(store)]));
   }
@@ -345,8 +343,9 @@ export class Engine {
     return buildIndex(listCategories(store.catalog).map((record) => openSource(store, record)), store);
   }
 
-  private refreshMaps(): void {
-    for (const store of this.stores()) writeMapFiles(this.index(store), store.maps.md, store.maps.json);
+  /** Rewrites the map files of `stores`: after a change, only the scope it touched. */
+  private refreshMaps(stores: readonly Store[] = this.stores()): void {
+    for (const store of stores) writeMapFiles(this.index(store), store.maps.md, store.maps.json);
   }
 
   /**
@@ -421,7 +420,7 @@ export class Engine {
   private setStaging({ db, store, row }: Located, staging: boolean): Memory {
     const next = { ...row, chat_id: staging ? STAGING : null, updated_at: nowSeconds() };
     updateRow(db, next);
-    this.refreshMaps();
+    this.refreshMaps([store]);
     return toMemory(next, store.scope);
   }
 }

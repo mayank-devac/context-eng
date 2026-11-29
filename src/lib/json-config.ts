@@ -51,3 +51,8 @@ export function parseJsoncObject(text: string, label: string): JsonObject {
     }
   }
 }
+
+/** A JSON config file's text: two-space indent and a final newline. */
+export function toJson(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}

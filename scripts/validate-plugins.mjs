@@ -9,7 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { FRONTMATTER, REPO, runIfMain } from "./repo.mjs";
+import { FRONTMATTER, INSTRUCTION_MARKERS, REPO, runIfMain } from "./repo.mjs";
 
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -26,6 +26,13 @@ function readJson(file, problems) {
     problems.push(`${path.relative(REPO, file)}: ${error.message}`);
     return null;
   }
+}
+
+/** True when `file` exists; otherwise records `missing` as a problem. */
+function present(file, missing, problems) {
+  if (existsSync(file)) return true;
+  problems.push(missing);
+  return false;
 }
 
 /** Parsed JSON, or null when the file is missing or broken (a broken file is reported). */
@@ -83,10 +90,7 @@ export function validatePlugin(root = path.join(REPO, "plugins", "context-eng"))
   const loaded = {};
   for (const [host, file] of Object.entries(manifests)) {
     const absolute = path.join(root, file);
-    if (!existsSync(absolute)) {
-      problems.push(`${host}: missing ${file}`);
-      continue;
-    }
+    if (!present(absolute, `${host}: missing ${file}`, problems)) continue;
     const manifest = readJson(absolute, problems);
     if (!manifest) continue;
     loaded[host] = manifest;
@@ -139,10 +143,7 @@ export function validatePlugin(root = path.join(REPO, "plugins", "context-eng"))
   for (const name of existsSync(skillsDir) ? readdirSync(skillsDir) : []) {
     if (!statSync(path.join(skillsDir, name)).isDirectory()) continue;
     const file = path.join(skillsDir, name, "SKILL.md");
-    if (!existsSync(file)) {
-      problems.push(`skills/${name}: missing SKILL.md`);
-      continue;
-    }
+    if (!present(file, `skills/${name}: missing SKILL.md`, problems)) continue;
     const text = readFileSync(file, "utf8");
     const fields = frontmatter(text);
     if (!fields) problems.push(`skills/${name}/SKILL.md: missing YAML frontmatter`);
@@ -155,12 +156,9 @@ export function validatePlugin(root = path.join(REPO, "plugins", "context-eng"))
 
   for (const rule of ["rules/AGENTS.md", "rules/context-eng.mdc"]) {
     const file = path.join(root, rule);
-    if (!existsSync(file)) {
-      problems.push(`missing ${rule}`);
-      continue;
-    }
+    if (!present(file, `missing ${rule}`, problems)) continue;
     const text = readFileSync(file, "utf8");
-    if (!text.includes("<!-- context-eng:start -->")) problems.push(`${rule}: missing instructions block`);
+    if (!text.includes(INSTRUCTION_MARKERS[0])) problems.push(`${rule}: missing instructions block`);
     if (rule.endsWith(".mdc") && frontmatter(text)?.alwaysApply !== "true") problems.push(`${rule}: needs alwaysApply: true`);
   }
   if (existsSync(path.join(root, "CLAUDE.md"))) problems.push("CLAUDE.md at the plugin root is not loaded by Claude Code; use rules/AGENTS.md");
@@ -172,10 +170,7 @@ export function validatePlugin(root = path.join(REPO, "plugins", "context-eng"))
     ".agents/plugins/marketplace.json": (entry) => entry.source?.path === `./${relativeRoot}`,
   };
   for (const [file, matches] of Object.entries(marketplaces)) {
-    if (!existsSync(path.join(REPO, file))) {
-      problems.push(`missing marketplace ${file}`);
-      continue;
-    }
+    if (!present(path.join(REPO, file), `missing marketplace ${file}`, problems)) continue;
     const market = readJson(path.join(REPO, file), problems);
     const entry = market?.plugins?.find((plugin) => plugin.name === "context-eng");
     if (!entry) problems.push(`${file}: no context-eng plugin entry`);

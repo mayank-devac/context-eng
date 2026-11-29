@@ -32,7 +32,7 @@ import {
   writeGlobalPointer,
   writePointers,
 } from "../../src/cli/pointers.js";
-import { opencodeRulesFile } from "../../src/hosts/opencode.js";
+import { opencodeRulesFile } from "../../src/hosts/specs.js";
 import { resolveProjectPath } from "../../src/memory/paths.js";
 
 const BLOCK = `<!-- context-eng:start -->

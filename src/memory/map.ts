@@ -1,4 +1,5 @@
 import { writeConfigAtomically } from "../lib/fs.js";
+import { toJson } from "../lib/json-config.js";
 import { STAGING, type Category, type Scope, type ScopeOwner } from "./categories.js";
 import type { CategoryRecord, Db } from "./db.js";
 import { keywords, parseLabels } from "./text.js";
@@ -133,5 +134,5 @@ function renderMarkdown(index: MapIndex): string {
 
 export function writeMapFiles(index: MapIndex, mdFile: string, jsonFile: string): void {
   writeConfigAtomically(mdFile, renderMarkdown(index));
-  writeConfigAtomically(jsonFile, JSON.stringify(index, null, 2) + "\n");
+  writeConfigAtomically(jsonFile, toJson(index));
 }

@@ -16,7 +16,7 @@ import {
   type RecallInstallOptions,
 } from "../../src/hosts/hook-install.js";
 import { writeConfigAtomically } from "../../src/lib/fs.js";
-import type { RecallHarness } from "../../src/hosts/recall-hook.js";
+import type { RecallHarness } from "../../src/hosts/specs.js";
 
 let root: string;
 let options: RecallInstallOptions;

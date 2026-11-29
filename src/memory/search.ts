@@ -8,6 +8,7 @@ import {
   canonicalCategory,
   type Category,
   type Scope,
+  type ScopeChoice,
 } from "./categories.js";
 import { nowSeconds, toMemory, type Db, type Memory, type MemoryRow } from "./db.js";
 import { buildFtsQuery, correctTypoQuery, keywords, lexicalQueryTerms, normalizeLabel, normalizeLabels } from "./text.js";
@@ -59,7 +60,7 @@ export interface TimeFilter {
   to?: string | undefined;
 }
 export interface SearchFilters {
-  scope?: "both" | Scope | undefined;
+  scope?: ScopeChoice | undefined;
   includeStaging?: boolean | undefined;
   minImportance?: number | undefined;
   subject?: string | undefined;
@@ -265,7 +266,7 @@ export function selectCandidates(search: NormalizedSearch, sources: readonly Sea
   const eligible = sources.flatMap(({ db, scope }) =>
     (db.prepare(`SELECT m.* FROM memories m WHERE ${filter.sql}`).all(...filter.params) as MemoryRow[])
       .map((row) => toHit(row, scope, row.importance)));
-  const eligibleTokens = eligible.reduce((sum, hit) => sum + hit.tokens, 0);
+  const eligibleTokens = totalTokens(eligible);
   const mode = eligible.length <= MAX_EXHAUSTIVE_SEARCH_ROWS && eligibleTokens <= MAX_EXHAUSTIVE_SEARCH_TOKENS
     ? "small"
     : "large";
@@ -276,7 +277,7 @@ export function selectCandidates(search: NormalizedSearch, sources: readonly Sea
     const result: SearchResult = {
       query: search.query,
       hits,
-      total_tokens: hits.reduce((sum, hit) => sum + hit.tokens, 0),
+      total_tokens: totalTokens(hits),
       budget: { max_hits: search.limit, max_tokens: MAX_READ_TOKENS },
       sort: search.sort,
       eligible_count: eligible.length,
@@ -347,7 +348,17 @@ function mergeCandidates(
   options: { fill: boolean; usedTypo: boolean },
 ): SearchCandidate[] {
   const labelHintCount = hints.topics.length + hints.tags.length + hints.links.length;
-  const hinted = (hit: SearchHit) => hints.categories.includes(canonicalCategory(hit.category));
+  // Category canonicalization (NFKC + lower case) is not free; most searches pass no category hints.
+  const hintedCategories = new Map<string, boolean>();
+  const hinted = (hit: SearchHit) => {
+    if (hints.categories.length === 0) return false;
+    let found = hintedCategories.get(hit.category);
+    if (found === undefined) {
+      found = hints.categories.includes(canonicalCategory(hit.category));
+      hintedCategories.set(hit.category, found);
+    }
+    return found;
+  };
   const signaled = eligible.flatMap((hit): SearchCandidate[] => {
     const ftsScore = fts.get(hit.id);
     const matchedLabels = matchingHintLabels(hit, hints);
@@ -371,8 +382,7 @@ function mergeCandidates(
   const fillers = eligible
     .filter((hit) => !signaledIds.has(hit.id))
     .sort((a, b) =>
-      compareScope(a, b) || Number(hinted(b)) - Number(hinted(a)) || b.importance - a.importance ||
-      b.updated_at - a.updated_at || a.id.localeCompare(b.id))
+      compareScope(a, b) || Number(hinted(b)) - Number(hinted(a)) || b.importance - a.importance || newestThenId(a, b))
     .slice(0, MAX_JEV_EVALUATE_COUNT - signaled.length)
     .map((hit): SearchCandidate => ({
       hit: { ...hit, score: hit.importance * 0.1 },
@@ -400,8 +410,17 @@ export function sortHits<T extends SearchHit>(hits: readonly T[], sort: Required
   const value = SORT_VALUE[sort.by];
   const direction = sort.order === "asc" ? 1 : -1;
   const sorted = [...hits].sort((a, b) =>
-    direction * (value(a) - value(b)) || compareScope(a, b) || b.updated_at - a.updated_at || a.id.localeCompare(b.id));
+    direction * (value(a) - value(b)) || compareScope(a, b) || newestThenId(a, b));
   return sort.by === "relevance" ? applySubjectPrecedence(sorted) : sorted;
+}
+
+export function totalTokens(hits: readonly SearchHit[]): number {
+  return hits.reduce((sum, hit) => sum + hit.tokens, 0);
+}
+
+/** The last tie-breaks of every ordering: newer first, then id, so results never depend on read order. */
+function newestThenId(a: SearchHit, b: SearchHit): number {
+  return b.updated_at - a.updated_at || a.id.localeCompare(b.id);
 }
 
 /** Takes hits in order until `limit`, skipping any hit that would push the total past `maxTokens`. */
@@ -424,7 +443,7 @@ export function round(value: number): number {
 
 function candidateOrder(a: SearchHit, b: SearchHit): number {
   return b.score - a.score || compareScope(a, b) || b.importance - a.importance ||
-    b.updated_at - a.updated_at || a.id.localeCompare(b.id);
+    newestThenId(a, b);
 }
 
 /** Among hits sharing a subject, project beats global and newer beats older, keeping the group's slots. */

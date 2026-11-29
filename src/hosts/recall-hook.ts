@@ -1,13 +1,12 @@
-import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { isDirectory } from "../lib/fs.js";
 import { plainObject } from "../lib/json-config.js";
 import { Engine, type SearchHit } from "../memory/engine.js";
 import { approxTokens } from "../memory/tokens.js";
-import { retrieveMemories } from "../retrieval/retrieval.js";
+import { memoryProvenance, retrieveMemories } from "../retrieval/retrieval.js";
 import { loadTypeSafeEvaluator, type RelevanceEvaluator } from "../retrieval/typesafe.js";
+import type { RecallHarness } from "./specs.js";
 
-export const RECALL_HARNESSES = ["claude", "codex"] as const;
-export type RecallHarness = (typeof RECALL_HARNESSES)[number];
 export type RecallMode = "manual" | "automatic" | "off";
 export const HOOK_TIMEOUT_SECONDS = 5;
 const RELEVANCE_TIMEOUT_MS = 1500;
@@ -52,20 +51,6 @@ export type RecallContext =
   | { manual: boolean; status: "found"; message: ""; memories: RecalledMemory[] }
   | { manual: boolean; status: "empty"; message: string; memories: [] }
   | { manual: boolean; status: "error"; message: string };
-
-export function parseRecallMode(value: string): RecallMode {
-  if (value !== "manual" && value !== "automatic" && value !== "off") {
-    throw new Error("recall mode must be manual, automatic, or off");
-  }
-  return value;
-}
-
-export function parseRecallHarness(value: string): RecallHarness {
-  if (value !== "claude" && value !== "codex") {
-    throw new Error("recall hooks support --harness claude or codex");
-  }
-  return value;
-}
 
 /** Anything but a well-formed object throws; other hook events are skipped. */
 export function planRecall(raw: unknown, harness: RecallHarness, mode: RecallMode): RecallPlan {
@@ -181,7 +166,7 @@ export async function recallHook(raw: unknown, options: RecallHookOptions): Prom
 
 /** I/O: open storage read-only for this project, search, and shape the hits. */
 async function recallMemories(query: string, projectPath: string, options: RecallHookOptions): Promise<RecalledMemory[]> {
-  if (!statSync(projectPath).isDirectory()) throw new Error("hook project is not a directory");
+  if (!isDirectory(projectPath)) throw new Error("hook project is not a directory");
   const engine = new Engine({ projectPath, refreshMaps: false, ...(options.home === undefined ? {} : { home: options.home }) });
   try {
     const evaluator = options.local ? undefined : options.evaluator ?? await loadTypeSafeEvaluator({
@@ -189,13 +174,8 @@ async function recallMemories(query: string, projectPath: string, options: Recal
       jevTimeoutMs: RELEVANCE_TIMEOUT_MS,
     });
     const { result } = await retrieveMemories(engine, { query, limit: 5 }, evaluator);
-    const project = engine.layout.projectPath;
-    return result.hits.map((hit: SearchHit) => ({
-      content: hit.content,
-      category: hit.category,
-      project: hit.scope === "global" ? "global" : project,
-      updated: new Date(hit.updated_at * 1000).toISOString(),
-    }));
+    const { projectPath: bound } = engine.layout;
+    return result.hits.map((hit: SearchHit) => ({ content: hit.content, category: hit.category, ...memoryProvenance(hit, bound) }));
   } finally {
     engine.close();
   }

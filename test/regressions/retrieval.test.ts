@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { recallHook, type RecallHarness } from "../../src/hosts/recall-hook.js";
+import { recallHook } from "../../src/hosts/recall-hook.js";
+import type { RecallHarness } from "../../src/hosts/specs.js";
 import { Engine } from "../../src/memory/engine.js";
 
 // A keychain that never answers, like a locked macOS keychain waiting on its unlock dialog.

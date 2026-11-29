@@ -1,4 +1,3 @@
-import { statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -14,32 +13,38 @@ import {
 } from "../hosts/hook-install.js";
 import { installOpencodeCommand } from "../hosts/opencode.js";
 import { installPostsessionHook } from "../hosts/postsession.js";
-import type { RecallHarness, RecallMode } from "../hosts/recall-hook.js";
-import { detectHosts, HOST_SPECS, pathHasCommand, type HostHit, type HostId } from "../hosts/specs.js";
+import type { RecallMode } from "../hosts/recall-hook.js";
+import {
+  detectHosts,
+  HOST_SPECS,
+  pathHasCommand,
+  SETUP_HOSTS,
+  type HostHit,
+  type HostId,
+  type InstallScope,
+  type RecallHarness,
+  type SetupHost,
+} from "../hosts/specs.js";
 import { Engine } from "../memory/engine.js";
-import { resolveProjectPath } from "../memory/paths.js";
+import { existingDirectory } from "../memory/paths.js";
 import { ensureTypeSafeKey, openOsKeychain } from "../retrieval/secrets.js";
-import type { Command, HookSetup, SetupHost } from "./commands.js";
+import type { Command, HookSetup } from "./commands.js";
 import { agentPointerBlock, updateExistingPointer, writeGlobalPointer, writePointers } from "./pointers.js";
 
 type InitCommand = Extract<Command, { name: "init" }>;
 type InitHooksCommand = Extract<Command, { name: "init-hooks" }>;
 type InitPointersCommand = Extract<Command, { name: "init-pointers" }>;
 
-/** Hosts `init --recall` / `--postsession` can set up: those with prompt hooks, plus OpenCode's commands. */
-const SETUP_HOSTS: readonly SetupHost[] = ["claude", "codex", "opencode"];
 
 const YES = /^y(?:es)?$/i;
 
 /** A terminal user who did not pass --yes can be asked questions. */
-const canAsk = (yes: boolean) => process.stdin.isTTY === true && !yes;
-
-/** Resolves `project` (or CONTEXT_ENG_PROJECT, or the working directory) and checks it is a directory. */
-export function existingDirectory(project: string | undefined, message: (resolved: string) => string): string {
-  const resolved = resolveProjectPath(project);
-  if (statSync(resolved, { throwIfNoEntry: false })?.isDirectory() === true) return resolved;
-  throw new Error(message(resolved));
-}
+/**
+ * How init may talk to the user: `ask` (a terminal, no --yes), `yes` (--yes: take the defaults,
+ * still on a terminal or not), or `headless` (no terminal, no --yes: change no global file).
+ */
+type InitMode = "ask" | "yes" | "headless";
+const initMode = (yes: boolean): InitMode => (yes ? "yes" : process.stdin.isTTY === true ? "ask" : "headless");
 
 // ── init --<host>-only ──────────────────────────────────────────────────────
 
@@ -51,15 +56,16 @@ export function runInitPointers(command: InitPointersCommand): void {
 
 /** Plain `init`: TypeSafe key, project pointers, MCP servers, global instructions, then the optional hook wizard. */
 export async function runInit(command: InitCommand): Promise<void> {
-  const projectPath = existingDirectory(command.project, (resolved) => `project path must be an existing directory: ${resolved}`);
-  const interactive = canAsk(command.yes);
+  const projectPath = existingDirectory(command.project);
+  const mode = initMode(command.yes);
+  // The hidden key prompt needs only a terminal; --yes on a terminal still asks for the key.
   await ensureTypeSafeKey({ store: await openOsKeychain(), interactive: process.stdin.isTTY === true });
 
   const engine = new Engine({ projectPath });
   try {
     const block = agentPointerBlock();
     // Without a terminal, global files change only with --yes.
-    const canWriteGlobal = process.stdin.isTTY === true || command.yes;
+    const canWriteGlobal = mode !== "headless";
     const projectAgents = path.join(engine.layout.projectPath, "AGENTS.md");
     const projectClaude = path.join(engine.layout.projectPath, "CLAUDE.md");
     const codexAgents = canWriteGlobal ? writeGlobalPointer("codex", block) : undefined;
@@ -80,7 +86,7 @@ export async function runInit(command: InitCommand): Promise<void> {
     const home = os.homedir();
     const hits = detectHosts({ home, hasCommand: pathHasCommand });
     const installed = installedIds(hits);
-    const selected = command.yes ? installed : process.stdin.isTTY === true ? await promptHarnessChoice(installed) : [];
+    const selected = mode === "yes" ? installed : mode === "ask" ? await promptHarnessChoice(installed) : [];
     const runtime = durableMcpRuntime();
     if (runtime.kind === "fallback") console.log(`MCP launch uses npx: ${runtime.reason}`);
     const report = await installHosts({
@@ -89,7 +95,7 @@ export async function runInit(command: InitCommand): Promise<void> {
       hasCommand: pathHasCommand,
       selected,
       ...(runtime.kind === "durable" ? { durable: runtime.runtime } : {}),
-      ...(interactive ? { confirmReplace: confirmServerReplacement } : {}),
+      ...(mode === "ask" ? { confirmReplace: confirmServerReplacement } : {}),
     });
     // Global instructions go only to hosts whose MCP server this run registered or found in place.
     const registered = (id: HostId) => canWriteGlobal &&
@@ -98,7 +104,7 @@ export async function runInit(command: InitCommand): Promise<void> {
     if (registered("opencode")) console.log(`  global OpenCode instructions: ${writeGlobalPointer("opencode", block, { home })}`);
     console.log(formatHostReport(report));
 
-    if (interactive) await runHookWizard(command, hits);
+    if (mode === "ask") await runHookWizard(command, hits);
     else console.log("For prompt-box memory recall, run context-eng init --recall manual or --recall automatic.");
   } finally {
     engine.close();
@@ -231,13 +237,13 @@ export async function runInitHooks(command: InitHooksCommand): Promise<void> {
 
 async function installedSetupHosts(home: string, yes: boolean): Promise<SetupHost[]> {
   const installed = setupHosts(installedIds(detectHosts({ home, hasCommand: pathHasCommand })));
-  return canAsk(yes) ? setupHosts(await promptHarnessChoice(installed)) : installed;
+  return initMode(yes) === "ask" ? setupHosts(await promptHarnessChoice(installed)) : installed;
 }
 
 function installPromptHook(
   harness: RecallHarness,
   setup: HookSetup,
-  where: { scope: "global" | "project"; home: string; projectPath: string },
+  where: { scope: InstallScope; home: string; projectPath: string },
   local: boolean,
 ): string[] {
   switch (setup.kind) {

@@ -22,7 +22,7 @@
 //   <!-- /sync:recall-show -->
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { FRONTMATTER, REPO, git, runIfMain } from "./repo.mjs";
+import { FRONTMATTER, INSTRUCTION_MARKERS, REPO, git, runIfMain } from "./repo.mjs";
 
 const RECALL = [
   "system_prompts/recall/claude/SKILL.md",
@@ -36,7 +36,7 @@ const RECALL = [
 export const GROUPS = [
   {
     name: "instructions block (context-eng:start … context-eng:end)",
-    part: { markers: ["<!-- context-eng:start -->", "<!-- context-eng:end -->"] },
+    part: { markers: INSTRUCTION_MARKERS },
     files: [
       "system_prompts/AGENTS.md",
       "system_prompts/CLAUDE.md",

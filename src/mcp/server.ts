@@ -14,6 +14,7 @@ import {
   MAX_SEARCH_CATEGORIES,
   type Category,
   type Scope,
+  type ScopeChoice,
 } from "../memory/categories.js";
 import { EngineError, type Engine, type MemoryMapResult, type MemorySelector } from "../memory/engine.js";
 import { renderMemoryContext, retrieveMemories } from "../retrieval/retrieval.js";
@@ -136,20 +137,9 @@ function createScope(engine: Engine, scope: Scope | undefined): Scope {
   );
 }
 
-function scopedMap(engine: Engine, scope: "both" | Scope): Partial<MemoryMapResult> {
-  switch (scope) {
-    case "both":
-      return engine.map();
-    case "global":
-      return engine.map("global");
-    case "project":
-      return engine.map("project");
-  }
-}
-
 /** JSON drops the undefined map paths, so `maps` lists only the scopes returned. */
-function mapWithPaths(engine: Engine, scope: "both" | Scope) {
-  const index = scopedMap(engine, scope);
+function mapWithPaths(engine: Engine, scope: ScopeChoice) {
+  const index: Partial<MemoryMapResult> = engine.map(scope === "both" ? undefined : scope);
   return {
     ...index,
     maps: {
@@ -168,7 +158,13 @@ function packageVersion(): string {
 
 export type ServerOptions = Partial<BinderOptions>;
 
-export function createServer(engine: Engine, evaluator: RelevanceEvaluator, options: ServerOptions = {}): McpServer {
+/**
+ * The evaluator may still be loading: reading the TypeSafe key can wait on the OS keychain (macOS may
+ * prompt), so the server answers the handshake first and only memory_search waits for the key.
+ */
+type PendingEvaluator = RelevanceEvaluator | Promise<RelevanceEvaluator>;
+
+export function createServer(engine: Engine, evaluator: PendingEvaluator, options: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "context-eng", version: packageVersion() });
   const binder = new ProjectBinder(engine, server.server, {
     cwd: options.cwd ?? process.cwd(),
@@ -224,7 +220,7 @@ export function createServer(engine: Engine, evaluator: RelevanceEvaluator, opti
     ({ projectPath, ...input }) =>
       textReply(async () => {
         await binder.prepare(projectPath, input.filters?.scope);
-        return renderMemoryContext(await retrieveMemories(engine, input, evaluator), engine.projectPath);
+        return renderMemoryContext(await retrieveMemories(engine, input, await evaluator), engine.projectPath);
       }),
   );
 
@@ -349,7 +345,7 @@ export function createServer(engine: Engine, evaluator: RelevanceEvaluator, opti
   return server;
 }
 
-export async function runStdio(engine: Engine, evaluator: RelevanceEvaluator): Promise<void> {
+export async function runStdio(engine: Engine, evaluator: PendingEvaluator): Promise<void> {
   const server = createServer(engine, evaluator);
   await server.connect(new StdioServerTransport());
 

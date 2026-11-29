@@ -18,6 +18,16 @@ export function isMissingFile(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
+/** True when `file` exists and is a directory. */
+export function isDirectory(file: string): boolean {
+  return statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/** True when `file` exists and is a regular file. */
+export function isFile(file: string): boolean {
+  return statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+}
+
 /** The file's text, or null when it does not exist. Other read errors are thrown. */
 export function readOptional(file: string): string | null {
   try {

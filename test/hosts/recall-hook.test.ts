@@ -5,7 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Engine, type SearchHit } from "../../src/memory/engine.js";
-import { recallHook, type RecallHarness } from "../../src/hosts/recall-hook.js";
+import { recallHook } from "../../src/hosts/recall-hook.js";
+import type { RecallHarness } from "../../src/hosts/specs.js";
 import { approxTokens } from "../../src/memory/tokens.js";
 import { TypeSafeError } from "../../src/retrieval/typesafe.js";
 

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDirectory } from "../lib/fs.js";
 
 const HOME_ENV = "CONTEXT_ENG_HOME";
 const PROJECT_ENV = "CONTEXT_ENG_PROJECT";
@@ -21,6 +22,16 @@ export function resolveProjectPath(explicit?: string): string {
     // Unresolvable (missing, not a folder, no access): keep the path; callers check it is a directory.
     return abs;
   }
+}
+
+/** Resolves `project` (or CONTEXT_ENG_PROJECT, or the working directory) and checks it is a directory. */
+export function existingDirectory(
+  project: string | undefined,
+  message = (resolved: string) => `project path must be an existing directory: ${resolved}`,
+): string {
+  const resolved = resolveProjectPath(project);
+  if (isDirectory(resolved)) return resolved;
+  throw new Error(message(resolved));
 }
 
 export function projectKey(resolvedPath: string): string {

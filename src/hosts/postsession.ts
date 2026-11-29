@@ -1,34 +1,23 @@
-import { readFileSync } from "node:fs";
 import { POSTSESSION_OWNER, POSTSESSION_OWNER_FLAG } from "../constants/strings.js";
 import { readOptional } from "../lib/fs.js";
-import { promptPath } from "../lib/package-root.js";
+import { readPrompt } from "../lib/package-root.js";
 import { hasCommandHook, hookConfigPath, mergeCommandHookConfig, skillFiles } from "./hook-install.js";
 import { installOwnedFiles, type ScopeOptions, scopeBase } from "./owned-files.js";
-import type { RecallHarness } from "./recall-hook.js";
-import { HOST_SPECS } from "./specs.js";
+import { HOST_SPECS, type RecallHarness } from "./specs.js";
 
 /** Fills `{{key}}` placeholders literally; a replacer function keeps `$&`, `$$` and friends in values intact. */
 export function fillTemplate(text: string, values: Record<string, string>): string {
   return text.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
 }
 
-/** The shared postsession instructions every host's template embeds as `{{instructions}}`. */
-export function postsessionInstructions(): string {
-  return readFileSync(promptPath("postsession.md"), "utf8").trim();
+/** A host's postsession template with the shared instructions and the host's project-binding rule filled in. */
+export function renderPostsession(template: string, projectBinding: string): string {
+  return fillTemplate(template, { instructions: readPrompt("postsession.md").trim(), project_binding: projectBinding });
 }
 
-export function parsePostsessionMode(value: string): boolean {
-  if (value !== "manual" && value !== "on" && value !== "off") throw new Error("postsession must be manual or off (on is a deprecated alias for manual)");
-  return value !== "off";
-}
-
-/** Old installed Stop commands must never block, even before deliberate migration. */
-export function postsessionHook(): Record<string, unknown> {
-  return {};
-}
-
-export async function runPostsessionHook(): Promise<void> {
-  process.stdout.write(`${JSON.stringify(postsessionHook())}\n`);
+/** Old installed Stop commands must never block: answer with an empty hook result. */
+export function runPostsessionHook(): void {
+  process.stdout.write("{}\n");
 }
 
 export interface PostsessionInstallOptions extends ScopeOptions { harness: RecallHarness; enabled: boolean }
@@ -46,10 +35,9 @@ export function installPostsessionHook(options: PostsessionInstallOptions): stri
   const existing = readOptional(config);
   // Validates the config before any skill changes, but never creates or reformats a config without a legacy hook.
   const legacy = hasCommandHook(existing, "Stop", POSTSESSION_OWNER_FLAG);
-  const values = () => ({ instructions: postsessionInstructions(), project_binding: projectBinding(options) });
   return installOwnedFiles({
     enabled: options.enabled, owner: POSTSESSION_OWNER, what: "postsession skill", label: "Postsession skill",
-    files: skillFiles(options.harness, base, "postsession", (template) => fillTemplate(template, values())),
+    files: skillFiles(options.harness, base, "postsession", (template) => renderPostsession(template, projectBinding(options))),
     config: legacy ? { file: config, content: mergeCommandHookConfig(existing, undefined, "Stop", POSTSESSION_OWNER_FLAG) } : undefined,
   }, options.fileOps);
 }

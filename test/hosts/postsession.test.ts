@@ -10,8 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../../src/cli/main.js";
 import { hookConfigPath, installRecallHooks, type HookRuntime } from "../../src/hosts/hook-install.js";
 import { writeConfigAtomically } from "../../src/lib/fs.js";
-import { installPostsessionHook, parsePostsessionMode, postsessionHook } from "../../src/hosts/postsession.js";
-import type { RecallHarness } from "../../src/hosts/recall-hook.js";
+import { parseCommand } from "../../src/cli/commands.js";
+import { installPostsessionHook } from "../../src/hosts/postsession.js";
+import type { RecallHarness } from "../../src/hosts/specs.js";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const TSX = path.join(REPO, "node_modules/tsx/dist/cli.mjs");
@@ -54,12 +55,12 @@ function legacyConfig(harness: RecallHarness = "codex") {
 }
 
 describe("legacy postsession protocol", () => {
-  it("never blocks and keeps manual/off plus the deprecated on alias", () => {
-    expect(postsessionHook()).toEqual({});
-    expect(parsePostsessionMode("manual")).toBe(true);
-    expect(parsePostsessionMode("on")).toBe(true);
-    expect(parsePostsessionMode("off")).toBe(false);
-    expect(() => parsePostsessionMode("automatic")).toThrow("manual or off");
+  it("keeps manual/off plus the deprecated on alias", () => {
+    const setup = (mode: string) => parseCommand(["init", "--postsession", mode]);
+    expect(setup("manual")).toMatchObject({ setup: { kind: "postsession", enabled: true } });
+    expect(setup("on")).toMatchObject({ setup: { kind: "postsession", enabled: true } });
+    expect(setup("off")).toMatchObject({ setup: { kind: "postsession", enabled: false } });
+    expect(() => setup("automatic")).toThrow("manual or off");
   });
 
   it.each(["codex", "claude"])("lets old %s Stop commands finish even with malformed input", (harness) => {

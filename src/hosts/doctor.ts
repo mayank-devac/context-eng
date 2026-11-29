@@ -151,7 +151,7 @@ function servers(id: HostId, home: string, projectPath: string, env: NodeJS.Proc
 /** Every context-eng `command` string anywhere in a hook config. */
 function hookCommands(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(hookCommands);
-  if (value === null || typeof value !== "object") return [];
+  if (!plainObject(value)) return [];
   return Object.entries(value).flatMap(([key, item]) =>
     (key === "command" && typeof item === "string" && item.includes(PACKAGE_NAME) ? [item] : hookCommands(item)));
 }

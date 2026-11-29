@@ -109,7 +109,7 @@ context-eng init --project /path/to/repo
 
 `init` asks for a TypeSafe API key. The prompt is hidden. Press Enter to skip. A saved key is kept if you press Enter again; type a new key to replace it. The key goes in the OS keychain (macOS Keychain, Windows Credential Manager, or libsecret), not into the project.
 
-In a terminal, `init` lists Cursor, Claude Code, Codex, and OpenCode. Installed ones start selected. Space turns one off. Enter writes a user-level MCP server only for the ones left selected. A different existing `context-eng` server needs an explicit yes before replacement. Without a terminal, `init` skips global instructions and editor servers unless you pass `--yes`; `--yes` adds missing servers but never replaces a different one. Restart an app after adding its server.
+In a terminal, `init` lists Cursor, Claude Code, Codex, and OpenCode. Installed ones start selected. Space turns one off. Enter writes a user-level MCP server only for the ones left selected. A different existing `context-eng` server needs an explicit yes before replacement. Without a terminal, `init` skips global instructions and editor servers unless you pass `--yes`; `--yes` adds missing servers but never replaces a different one. Restart an app after adding its server. In a terminal, `init` then offers the prompt-box hooks: recall mode, manual saving, and which of Claude Code, Codex and OpenCode get them (global scope; OpenCode gets manual commands). That wizard does not run without a terminal or with `--yes`.
 
 ```mermaid
 flowchart TD
@@ -127,7 +127,7 @@ flowchart TD
 
 
 
-You do not start the server yourself. Cursor, Claude Code, Codex, or OpenCode runs `context-eng mcp`. With no `--project`, the server is global until a tool passes `projectPath` or calls `memory_bind`.
+You do not start the server yourself. Cursor, Claude Code, Codex, or OpenCode runs `context-eng mcp`. With no `--project`, the server finds the project on the first call that needs one: the app's only workspace root, else the git repository it was started in, never your home folder. See [Server and environment](#server-and-environment).
 
 ### Project and global
 
@@ -368,7 +368,7 @@ The terminal command itself does not install hooks. Use the prompt-box setup abo
 
 `memory_search` can omit categories to search every category available in the selected scope. Supplying one to four categories narrows the search. Filters are applied before retrieval:
 
-- An MCP started without `--project` has no project layout. Global-only search/create and the global portions of map/category discovery still work. Project or both-scope operations return `PROJECT_NOT_BOUND` until you retry that call with `projectPath` or call `memory_bind`; id-based tools require `memory_bind` because they do not accept `projectPath`.
+- An MCP server started without `--project` binds a project on the first call that reads project memory (see [Server and environment](#server-and-environment)). If it finds none, project and both-scope calls return `PROJECT_NOT_BOUND` until a call passes `projectPath` or you call `memory_bind`. Global-only calls always work.
 - With `TYPESAFE_API_KEY`, searches with at most 60 eligible rows and 12,000 eligible tokens send every row to Jev. Larger searches merge FTS5 matches, exact hint-label matches, one conservative typo retry, and priority fill; Jev evaluates the first 90 in batches of 30.
 - Optional `hints.topics`, `hints.tags`, `hints.links`, and `hints.categories` boost candidate selection but never act as hard filters. Exact label matches are preserved in the local fallback.
 - Without the key, or when Jev fails or exceeds its 10-second request deadline (`DEFAULT_JEV_TIMEOUT_MS`, locked), the tool uses local lexical and exact-label retrieval.
@@ -421,23 +421,7 @@ flowchart TD
 
 
 
-## Requirements and install
-
-Node.js 20 or newer.
-
-One command, after this package is published. It asks for the TypeSafe key, then detects Cursor, Claude Code, Codex, and OpenCode. In a terminal the installed ones start selected. Space turns one off, Enter confirms, and init writes a user-level MCP server only for the ones left selected. It then asks whether to install prompt-box hooks; if you choose yes, select recall mode, post-session saving, and the Claude/Codex/OpenCode hosts (OpenCode gets manual commands). The wizard configures global hooks; use the explicit `--scope project --project <path>` hook commands when a hook should belong to one project. A different existing `context-eng` setup needs confirmation before replacement. In a non-terminal session, or with `--yes`, the hook wizard does not run. When init runs from a global install, the server is the absolute `node` path plus the absolute `dist/cli-entry.js` path, for example `/usr/local/bin/node /usr/local/lib/node_modules/context-eng/dist/cli-entry.js mcp`. Only when init runs from a temporary `npx`/`pnpm dlx` cache (or on Windows) does it fall back to `npx -y context-eng mcp`, or `pnpm dlx context-eng mcp` without `npx`, and it prints a warning. The fallback is weaker because `npx` finds the package by name from the current folder: inside any folder whose `package.json` is also named `context-eng`, it runs that folder's code instead. An existing `npx` entry is offered for replacement when you rerun init. If you switch Node versions, rerun `context-eng init` so the paths point at the new install. Global configs omit `--project`.
-
-When init runs from a temporary `npx` or `pnpm dlx` cache, MCP setup completes and the hook wizard is skipped with an explanation. To choose hooks, run `npm install -g context-eng`, then `context-eng init` from that durable installation. A stable source checkout can also run the wizard.
-
-```bash
-npx -y context-eng init
-```
-
-```bash
-pnpm dlx context-eng init
-```
-
-From this repo:
+## From a checkout
 
 ```bash
 npm install
@@ -445,38 +429,30 @@ npm run build
 npm run init
 ```
 
+Run from a temporary `npx` or `pnpm dlx` cache (or on Windows), `init` writes `npx -y context-eng mcp` (or `pnpm dlx context-eng mcp` when there is no `npx`), prints why, and skips the hook wizard. Install globally and rerun `context-eng init` to get the absolute `node` + `dist/cli-entry.js` launch; rerun it after switching Node versions. Global configs omit `--project`.
 
+## Server and environment
 
-## Init and server
-
-```bash
-npm run init
-node dist/cli-entry.js init --project /path/to/repo
-```
-
-`context-eng init` asks for a TypeSafe API key in the terminal and stores it in the OS keychain (macOS Keychain, Windows Credential Manager, or libsecret). The prompt is hidden. Press Enter to skip. Run init again to replace a saved key: enter the new key, or press Enter to keep the current one. The key is not written into the project.
-
-`context-eng mcp` reads that key when `TYPESAFE_API_KEY` is unset. Set `TYPESAFE_API_KEY` to override the keychain. Set it to an empty value to force local FTS5 search.
-
-Run with Jev after the key is saved:
+`context-eng mcp` reads the TypeSafe key from the OS keychain. `TYPESAFE_API_KEY` overrides the keychain; an empty value forces local FTS5 search:
 
 ```bash
 node dist/cli-entry.js mcp --project /path/to/repo
-```
-
-Run with `TYPESAFE_API_KEY` empty for local FTS5-only search:
-
-```bash
 TYPESAFE_API_KEY= node dist/cli-entry.js mcp --project /path/to/repo
 ```
 
-Omitting `--project` is supported for a global-only server. It does not resolve or store `process.cwd()` as a project layout; bind explicitly before project access.
+Which project the server uses:
 
-Project-path resolution elsewhere still uses explicit input, then `CONTEXT_ENG_PROJECT`, then the current working directory. The `mcp` command intentionally treats an omitted `--project` as unbound instead of accepting that fallback as a binding. `CONTEXT_ENG_HOME` overrides the default `~/.context` storage root.
+1. With `--project`, it starts bound to that folder.
+2. Without it, the first call that reads project memory binds one: the app's only `file://` MCP root, else the git top-level of the server's working directory. The home folder is never bound this way.
+3. A call's `projectPath`, or `memory_bind`, switches projects at any time.
+
+If nothing is found, project calls return `PROJECT_NOT_BOUND`; global-only calls always work. The reason is logged to stderr as `[context-eng] auto-bind: …`.
+
+The CLI commands (`init`, `recall`, `doctor`) use `--project`, then `CONTEXT_ENG_PROJECT`, then the current directory. `CONTEXT_ENG_HOME` moves the storage root from `~/.context`.
 
 ## Memory search
 
-`query` is required. `projectPath` is required when no project is bound and the scope is `project` or `both` (the default). If the tool returns `PROJECT_NOT_BOUND`, retry the same call with `projectPath`. Categories, filters, hints, sort, and limit are optional.
+`query` is required; every other field is optional. Pass `projectPath` only to search a project other than the bound one.
 
 ```json
 {
@@ -503,27 +479,24 @@ Project-path resolution elsewhere still uses explicit input, then `CONTEXT_ENG_P
 }
 ```
 
-Omit `categories` to search every category in the selected scope. Omit `projectPath` when the server started with `--project`, you already called `memory_bind`, or `filters.scope` is `global`.
+Omit `categories` to search every category in the selected scope.
 
 Time supports `this_week` (Monday to now), `this_month`, or inclusive ISO-8601 `from`/`to` ranges. Filter topics, tags, and links support `any` or `all` and remove non-matches. Hint topics, tags, links, and categories only influence candidate ordering. Links are opaque cross-references rather than URLs specifically: at most ten values, each at most 64 characters.
 
 ## Tools
 
 
-| Tool                     | Contract                                                                                                                                                                                                       |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `memory_search`          | `query` is required. Pass `projectPath` when unbound and scope is `project` or `both`; on `PROJECT_NOT_BOUND`, retry with `projectPath`. Other fields are optional. Hints boost without hard filtering.        |
-| `memory_create`          | Creates a missing custom category on first write. Near-duplicate names require a second call with `confirmNewCategory: true`; built-in durable categories auto-promote and custom categories start in staging. |
-| `memory_list_categories` | Lists global names, and project names when a project is bound. Omission returns global only while unbound. Explicit `scope: "project"` needs `projectPath` or `memory_bind`.                                   |
-| `memory_edit`            | Requires `currentCategory`; an optional replacement `category` moves the row between category databases. Creating a near-duplicate destination requires `confirmNewCategory: true`.                            |
-| `memory_map`             | Lists categories, counts, staging, aligned `lines_ids`, and map paths. Accepts `scope` (`both`, `global`, or `project`) and `projectPath`.                                                                     |
-| `memory_bind`            | Binds the server to another project storage catalog.                                                                                                                                                           |
-| `memory_promote`         | Requires category and ID; moves a staging memory into search.                                                                                                                                                  |
-| `memory_demote`          | Requires category and ID; moves a searchable memory to staging.                                                                                                                                                |
-| `memory_delete`          | Requires category and ID; deletes staging rows only.                                                                                                                                                           |
-
-
-
+| Tool | Contract |
+|---|---|
+| `memory_search` | `query` is required; every other field is optional. Hints boost results but never filter them out. |
+| `memory_create` | `scope` defaults to `project` (`global` saves for every repository). Creates a missing custom category on first write; a near-duplicate name needs a second call with `confirmNewCategory: true`. Built-in durable categories auto-promote; custom categories start in staging. |
+| `memory_list_categories` | Lists global category names, plus project names once a project is bound. |
+| `memory_edit` | Needs `id`; `currentCategory` is optional. A new `category` moves the row between category databases (a near-duplicate destination needs `confirmNewCategory: true`). |
+| `memory_map` | Lists categories, counts, staging, aligned `lines_ids`, and map paths. Accepts `scope` (`both`, `global`, or `project`) and `projectPath`. |
+| `memory_bind` | Switches to another project. Needed only when you change repositories or a call returns `PROJECT_NOT_BOUND`. |
+| `memory_promote` | Needs `id` (or `line`); `category` is optional. Moves a staging memory into search. |
+| `memory_demote` | Needs `id` (or `line`); `category` is optional. Moves a searchable memory to staging. |
+| `memory_delete` | Needs `id` (or `line`); `category` is optional. Deletes staging rows only. |
 
 ## Data layout and migration
 
@@ -581,13 +554,10 @@ If two copies were edited differently, or a copy has unstaged edits, the hook st
 ## Checks
 
 ```bash
-npm test
-npm run typecheck
-npm run typecheck:test
-npm run lint
-npm run check:prompts
-npm run validate:plugins
+npm run check
 ```
+
+It runs, in order: `typecheck`, `typecheck:test`, `lint` (type-aware ESLint over `src`, `test` and `scripts`), `test`, `check:prompts`, and `validate:plugins`.
 
 ## Release
 

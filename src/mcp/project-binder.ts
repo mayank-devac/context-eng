@@ -2,7 +2,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { errorMessage } from "../lib/errors.js";
-import type { Scope } from "../memory/categories.js";
+import type { ScopeChoice } from "../memory/categories.js";
 import type { Engine } from "../memory/engine.js";
 import { resolveProjectPath } from "../memory/paths.js";
 import { decideAutoBinding, type AutoBindFacts, type AutoBinding, type RootsFact } from "./bind-decision.js";
@@ -36,7 +36,7 @@ export class ProjectBinder {
    * Binds the project a tool call should use. An explicit `projectPath` always wins. Otherwise, when
    * the call may read project memory and nothing is bound yet, the server binds its own project once.
    */
-  async prepare(projectPath: string | undefined, reads: "both" | Scope | undefined): Promise<void> {
+  async prepare(projectPath: string | undefined, reads: ScopeChoice | undefined): Promise<void> {
     if (projectPath !== undefined && projectPath.trim() !== "") {
       this.engine.bind(projectPath);
       return;

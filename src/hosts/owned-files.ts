@@ -1,6 +1,6 @@
 import { chmodSync, lstatSync, readFileSync, readlinkSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { errorMessage } from "../lib/errors.js";
-import { isMissingFile, readOptional, writeConfigAtomically } from "../lib/fs.js";
+import { isDirectory, isMissingFile, readOptional, writeConfigAtomically } from "../lib/fs.js";
 import { resolveProjectPath } from "../memory/paths.js";
 import type { InstallScope } from "./specs.js";
 
@@ -42,7 +42,7 @@ export interface OwnedInstall {
 export function scopeBase(options: ScopeOptions, what: string): string {
   if (options.scope === "global") return options.home;
   const project = resolveProjectPath(options.projectPath);
-  if (!statSync(project).isDirectory()) throw new Error(`Project ${what} setup requires an existing project directory`);
+  if (!isDirectory(project)) throw new Error(`Project ${what} setup requires an existing project directory`);
   return project;
 }
 

@@ -23,7 +23,7 @@ New `preference` and `workflow` memories, and memories in custom categories, sta
 
 ## Working in this repository
 
-- Install and setup for users: `INSTALL.md` (it has a "For agents" procedure). Plugin layout: `plugins/context-eng/README.md`. Source map: `.agent/repo_map.md`. Run every check at once: `npm run check`.
+- Install and setup for users: `INSTALL.md` (it has a "For agents" procedure). Plugin layout: `plugins/context-eng/README.md`. Source map: `docs/architecture.md`; invariants: `docs/invariants.md`; bug-to-test map: `docs/bug-to-test.md`. Run every check at once: `npm run check`.
 - Prompt text is shared across hosts. Edit one copy (for example `system_prompts/AGENTS.md`, this file's context-eng block, or a recall skill) and the pre-commit hook copies it to the rest; `npm run check:prompts` reports drift. The list of shared files is in the README's "Prompt files" section.
 - Before calling work done: `npm run check` (typecheck, test typecheck, lint, tests, prompt drift, plugin validation).
 
@@ -55,4 +55,14 @@ New `preference` and `workflow` memories, and memories in custom categories, sta
 - `dist/cli-entry.js` is written into users' MCP configs and hooks. Never move or rename `src/cli-entry.ts`.
 - Runtime code reads templates from `system_prompts/` (shipped in the npm package). Resolve them through `packageRoot()` in `src/lib/package-root.ts`, never with a relative `new URL("../…")`.
 - The live branch is `master`. Local `main` is a stale September branch; leave it alone.
+- Only the MCP server guesses a project (`src/mcp/project-binder.ts`: the client's only MCP root, else the git top-level, never the home folder). The engine never does. A new MCP tool that reads project memory must `await binder.prepare(projectPath, scope)` first.
+- A test that starts the MCP server without `--project` must give it a `cwd` outside any git repository, or auto-bind binds this repo.
+- Each CLI command refuses flags it does not accept. A new flag goes into `ACCEPTS` in `src/cli/commands.ts`; check that every launch command the installers write (`mcp`, `hook …`, `postsession …`) still parses.
+- A per-host fact goes into `HOST_SPECS` (`src/hosts/specs.ts`), never an `id === "codex"` check.
+- Under a symlinked home, compare real paths (`resolveProjectPath`), never path strings.
+- Lint is type-aware: a `switch` over a union must be exhaustive, promises must be awaited, and a `catch` block needs a statement. ESLint cannot see that `process.exit()` never returns: write `return process.exit(0)`.
+- Hook and MCP logs carry error names and codes, not raw messages from parsing user input (a `JSON.parse` message can quote the user's prompt).
+- Instruction files (`AGENTS.md`, rules) use plain writes. `writeConfigAtomically` creates new files as `0600`, which is right only for configs.
+- `??` treats a JSON `null` as missing. Use `!== undefined` where `null` must count as present.
+- After one `npm run sync:prompts`, editing the source copy again needs `node scripts/sync-prompts.mjs --from <file>`.
 - Why each decision was made: `docs/decisions.md`.

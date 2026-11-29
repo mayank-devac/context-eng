@@ -1,7 +1,15 @@
 import { parseArgs } from "node:util";
-import { parsePostsessionMode } from "../hosts/postsession.js";
-import { parseRecallHarness, parseRecallMode, type RecallHarness, type RecallMode } from "../hosts/recall-hook.js";
-import { MAX_HITS } from "../memory/categories.js";
+import type { RecallMode } from "../hosts/recall-hook.js";
+import {
+  HOST_SPECS,
+  RECALL_HARNESSES,
+  SETUP_HOSTS,
+  type HostId,
+  type InstallScope,
+  type RecallHarness,
+  type SetupHost,
+} from "../hosts/specs.js";
+import { MAX_HITS, SCOPE_CHOICES, type ScopeChoice } from "../memory/categories.js";
 
 export const USAGE = `Usage:
   context-eng mcp [--project <path>]
@@ -73,11 +81,8 @@ const REFUSAL_HINTS: Partial<Record<Form, Partial<Record<Flag, string>>>> = {
   },
 };
 
-export type RecallScope = "global" | "project" | "both";
-export type InstallScope = "global" | "project";
-export type RuleScope = "global" | "project" | "both";
-export type SetupHost = RecallHarness | "opencode";
-export type PointerHost = "codex" | "opencode" | "cursor" | "claude";
+export type PointerHost = HostId;
+const RECALL_MODES = ["manual", "automatic", "off"] as const satisfies readonly RecallMode[];
 export type HookSetup = { kind: "recall"; mode: RecallMode } | { kind: "postsession"; enabled: boolean };
 
 /** One parsed command line. Every field is validated; handlers never see raw flags. */
@@ -85,7 +90,7 @@ export type Command =
   | { name: "help" }
   | { name: "mcp"; project: string | undefined }
   | { name: "doctor"; project: string | undefined }
-  | { name: "recall"; query: string; project: string | undefined; scope: RecallScope; limit: number; local: boolean }
+  | { name: "recall"; query: string; project: string | undefined; scope: ScopeChoice; limit: number; local: boolean }
   | { name: "hook"; harness: RecallHarness; mode: RecallMode; project: string | undefined; local: boolean }
   | { name: "postsession" }
   | { name: "init"; project: string | undefined; yes: boolean }
@@ -100,7 +105,7 @@ export type Command =
     yes: boolean;
     notices: readonly string[];
   }
-  | { name: "init-pointers"; hosts: readonly PointerHost[]; scope: RuleScope; project: string | undefined };
+  | { name: "init-pointers"; hosts: readonly PointerHost[]; scope: ScopeChoice; project: string | undefined };
 
 /** The command line was not understood at all: print USAGE and exit 1. */
 export class UsageError extends Error {
@@ -159,20 +164,20 @@ function build(form: Form, values: Values): Command {
         name: "recall",
         query: required(values.query?.trim() || undefined, "recall requires --query <text>"),
         project: values.project,
-        scope: oneOf(values.scope ?? "both", ["global", "project", "both"], "--scope must be global, project, or both"),
+        scope: oneOf(values.scope ?? "both", SCOPE_CHOICES, "--scope must be global, project, or both"),
         limit: hitLimit(values.limit),
         local: values.local === true,
       };
     case "hook":
       return {
         name: "hook",
-        harness: parseRecallHarness(required(values.harness, "hook requires --harness claude or codex")),
-        mode: parseRecallMode(values.mode ?? "manual"),
+        harness: recallHarness(required(values.harness, "hook requires --harness claude or codex")),
+        mode: recallMode(values.mode ?? "manual"),
         project: values.project,
         local: values.local === true,
       };
     case "postsession":
-      parseRecallHarness(required(values.harness, "postsession requires --harness claude or codex"));
+      recallHarness(required(values.harness, "postsession requires --harness claude or codex"));
       return { name: "postsession" };
     case "init":
       return { name: "init", project: values.project, yes: values.yes === true };
@@ -183,7 +188,7 @@ function build(form: Form, values: Values): Command {
       return {
         name: "init-pointers",
         hosts: POINTER_HOST_FLAGS.filter((flag) => values[flag]).map((flag) => hostOfFlag(flag)),
-        scope: oneOf(values.scope ?? (values.project === undefined ? "global" : "project"), ["global", "project", "both"],
+        scope: oneOf(values.scope ?? (values.project === undefined ? "global" : "project"), SCOPE_CHOICES,
           "scope must be one of: global, project, both"),
         project: values.project,
       };
@@ -192,15 +197,15 @@ function build(form: Form, values: Values): Command {
 
 function initHooks(values: Values): Command {
   const setup: HookSetup = values.recall !== undefined
-    ? { kind: "recall", mode: parseRecallMode(values.recall) }
-    : { kind: "postsession", enabled: parsePostsessionMode(values.postsession ?? "") };
+    ? { kind: "recall", mode: recallMode(values.recall) }
+    : { kind: "postsession", enabled: postsessionEnabled(values.postsession ?? "") };
   const notices = values.postsession === "on"
     ? ["--postsession on is deprecated; installing manual postsession. Use --postsession manual."]
     : [];
   const scope = oneOf(values.scope ?? "global", ["global", "project"], "hook setup scope must be global or project");
   if (scope === "project" && values.project === undefined) throw new Error("project hook setup requires --project <path>");
   const hosts = hookHosts(values);
-  if (setup.kind === "recall" && setup.mode === "automatic" && hosts?.includes("opencode")) {
+  if (setup.kind === "recall" && setup.mode === "automatic" && hosts?.some((id) => HOST_SPECS[id].memory.kind !== "hooks")) {
     throw new Error("OpenCode has no prompt hook, so its recall is manual only. Use --recall manual for --harness opencode.");
   }
   return { name: "init-hooks", setup, hosts, scope, project: values.project, local: values.local === true, yes: values.yes === true, notices };
@@ -210,13 +215,21 @@ function hookHosts(values: Values): SetupHost[] | undefined {
   const fromFlags = HOOK_HOST_FLAGS.filter((flag) => values[flag]).map((flag) => hostOfFlag(flag) as SetupHost);
   if (values.harness !== undefined && fromFlags.length > 0) throw new Error("use --harness or the --*-only flags, not both");
   if (values.harness !== undefined) {
-    return [oneOf(values.harness, ["claude", "codex", "opencode"], "hook setup supports --harness claude, codex, or opencode")];
+    return [oneOf(values.harness, SETUP_HOSTS, "hook setup supports --harness claude, codex, or opencode")];
   }
   return fromFlags.length > 0 ? fromFlags : undefined;
 }
 
 function hostOfFlag(flag: (typeof POINTER_HOST_FLAGS)[number]): PointerHost {
   return flag.slice(0, -"-only".length) as PointerHost;
+}
+
+const recallHarness = (value: string) => oneOf(value, RECALL_HARNESSES, "recall hooks support --harness claude or codex");
+const recallMode = (value: string) => oneOf(value, RECALL_MODES, "recall mode must be manual, automatic, or off");
+
+/** `on` is a deprecated alias for `manual`. */
+function postsessionEnabled(value: string): boolean {
+  return oneOf(value, ["manual", "on", "off"], "postsession must be manual or off (on is a deprecated alias for manual)") !== "off";
 }
 
 function hitLimit(raw: string | undefined): number {

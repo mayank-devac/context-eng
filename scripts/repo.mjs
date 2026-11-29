@@ -6,6 +6,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+/** The markers around the synced instructions block (src/constants/strings.ts has the same pair). */
+export const INSTRUCTION_MARKERS = ["<!-- context-eng:start -->", "<!-- context-eng:end -->"];
+
 /** YAML frontmatter at the top of a Markdown file; group 1 is its body. */
 export const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
 
