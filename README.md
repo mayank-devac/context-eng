@@ -425,9 +425,10 @@ flowchart TD
 
 ```bash
 npm install
-npm run build
 npm run init
 ```
+
+`npm run init` builds `dist/` and runs it, so every app starts this checkout's `node` + `dist/cli-entry.js` by absolute path. Rerun it after pulling changes. Running `init` through `tsx` instead writes `npx -y context-eng mcp`, which runs the npm registry copy (or, inside a folder named `context-eng`, that folder's code).
 
 Run from a temporary `npx` or `pnpm dlx` cache (or on Windows), `init` writes `npx -y context-eng mcp` (or `pnpm dlx context-eng mcp` when there is no `npx`), prints why, and skips the hook wizard. Install globally and rerun `context-eng init` to get the absolute `node` + `dist/cli-entry.js` launch; rerun it after switching Node versions. Global configs omit `--project`.
 
@@ -577,6 +578,7 @@ npm run release -- minor     # or major, or an exact version like 0.2.0
 ## Related docs
 
 - [INSTALL.md](INSTALL.md): install steps for every app, plus the procedure agents follow
+- [CONTRIBUTING.md](CONTRIBUTING.md): dev setup, checks, code rules and common traps for contributors
 - [Plugin README](plugins/context-eng/README.md): what the plugin gives each app and how to test it
 - [Memory tool rules](system_prompts/rules.md): agent contract for bind, search, write, promote, and delete
 

@@ -119,7 +119,7 @@ function installedIds(hits: readonly HostHit[]): HostId[] {
 /** The installed node + cli-entry.js when this run is a stable install; otherwise why init falls back to npx. */
 function durableMcpRuntime(): { kind: "durable"; runtime: DurableRuntime } | { kind: "fallback"; reason: string } {
   const runtime = currentHookRuntime();
-  if (runtime.loader !== undefined) return { kind: "fallback", reason: "running from source through tsx" };
+  if (runtime.loader !== undefined) return { kind: "fallback", reason: "running from source through tsx; npm run init builds dist/ and writes an absolute node launch" };
   try {
     validateDurableRuntime(runtime);
   } catch (error) {

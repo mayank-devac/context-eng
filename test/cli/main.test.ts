@@ -22,6 +22,20 @@ describe("bin safety", () => {
       expect(readFileSync(source(target), "utf8").startsWith("#!")).toBe(true);
     }
   });
+
+  // Under tsx, init falls back to an `npx -y context-eng mcp` launch, which runs
+  // the registry copy (or the cwd's package) instead of this checkout.
+  it("runs npm run init from the built entry, not through tsx", () => {
+    const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(pkg.scripts.init).toBe("npm run build && node dist/cli-entry.js init");
+  });
+
+  // tsc writes dist/cli-entry.js as 0644; an npx or npm-link launch of the bin
+  // then fails with "Permission denied" until the build marks it executable.
+  it("marks the built bin executable", () => {
+    const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(pkg.scripts.build).toMatch(/chmodSync\('dist\/cli-entry\.js', 0o755\)/);
+  });
 });
 import { parseCommand } from "../../src/cli/commands.js";
 import { promptHookSetup, runInitHooks } from "../../src/cli/init.js";
