@@ -33,4 +33,4 @@ Tests: 342, all pass. Vitest wall time 3.9 s (was 2.7 s before the overhaul; the
 
 ## Left for later
 
-- `scripts/release.sh` still rewrites the version in `src/mcp/server.ts`; removed when phase 4b reads the version from `package.json`.
+- Done at the phase 4b merge: `scripts/release.sh` no longer rewrites a version in `src/mcp/server.ts`; the server reads `package.json`.

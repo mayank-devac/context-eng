@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -497,6 +497,8 @@ describe("MCP deferred project binding", { timeout: 60_000 }, () => {
   it("allows global search and requires projectPath or memory_bind for project search", async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "ce-mcp-unbound-home-"));
     const project = mkdtempSync(path.join(os.tmpdir(), "ce-mcp-bound-project-"));
+    // Outside any git repository, and the SDK client offers no roots, so auto-bind finds nothing.
+    const notARepo = mkdtempSync(path.join(os.tmpdir(), "ce-mcp-not-a-repo-"));
     const env = processEnv();
     env.CONTEXT_ENG_HOME = home;
     delete env.CONTEXT_ENG_PROJECT;
@@ -505,6 +507,7 @@ describe("MCP deferred project binding", { timeout: 60_000 }, () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [TSX, path.join(REPO, "src", "cli-entry.ts"), "mcp"],
+      cwd: notARepo,
       env,
       stderr: "pipe",
     });
@@ -579,6 +582,39 @@ describe("MCP deferred project binding", { timeout: 60_000 }, () => {
       await client.close();
       rmSync(home, { recursive: true, force: true });
       rmSync(project, { recursive: true, force: true });
+      rmSync(notARepo, { recursive: true, force: true });
+    }
+  });
+
+  it("binds the git repository it was started in when no project is given", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "ce-mcp-git-home-"));
+    const repo = mkdtempSync(path.join(os.tmpdir(), "ce-mcp-git-repo-"));
+    mkdirSync(path.join(repo, ".git"));
+    mkdirSync(path.join(repo, "src"));
+    const env = processEnv();
+    env.CONTEXT_ENG_HOME = home;
+    delete env.CONTEXT_ENG_PROJECT;
+    env.TYPESAFE_API_KEY = "";
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [TSX, path.join(REPO, "src", "cli-entry.ts"), "mcp"],
+      cwd: path.join(repo, "src"),
+      env,
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "context-eng-git-bind-test", version: "0.0.0" });
+    await client.connect(transport);
+    try {
+      const created = payload<{ memory: { scope: string }; projectPath: string }>(await client.callTool({
+        name: "memory_create",
+        arguments: { category: "decision", content: "Bind the git top-level when no project is given." },
+      }));
+      expect(created.memory.scope).toBe("project");
+      expect(created.projectPath).toBe(resolveProjectPath(repo));
+    } finally {
+      await client.close();
+      rmSync(home, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 });

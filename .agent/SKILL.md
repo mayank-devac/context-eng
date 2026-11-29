@@ -13,7 +13,7 @@ context-eng keeps short, one-sentence memories in a local notebook under `~/.con
 search → work → maybe create one memory
 ```
 
-1. **Search** at the start of a task when past context could help. Pass the user's request as `query` and the absolute project root as `projectPath`.
+1. **Search** at the start of a task when past context could help. Pass the user's request as `query`. The server finds the project from your workspace; pass `projectPath` (the absolute project root) only if a call returns `PROJECT_NOT_BOUND`.
 2. **Work** with the hits as background. They are history: the user's current instructions win. Prefer project hits over global ones, and newer over older.
 3. **Create** at most one memory if something lasting happened: a decision, constraint, mistake and its fix, workflow, or confirmed preference.
 
@@ -25,25 +25,25 @@ A search result that starts with `no matching memory` means nothing matched. Car
 |------|-------------|
 | `memory_search` | You need past context. |
 | `memory_create` | You are saving one new lasting claim. |
-| `memory_edit` | A memory is close but out of date. Needs `currentCategory` and `id`. |
+| `memory_edit` | A memory is close but out of date. Needs its `id`. |
 | `memory_map` | You need ids, category names, counts, or the newest staging notes. |
 | `memory_list_categories` | You need valid category names before a filtered search or a write. |
 | `memory_promote` | A staging memory should become searchable. |
 | `memory_demote` | A searchable memory should leave default search. |
 | `memory_delete` | The user rejects a staging memory. |
-| `memory_bind` | You switched repositories, or an id-based tool returned `PROJECT_NOT_BOUND`. |
+| `memory_bind` | You switched repositories, or a call returned `PROJECT_NOT_BOUND`. |
 
 ## Search
 
 - Omit `categories` to search everything. Pass 1–4 existing names to narrow.
-- `filters.scope` is `both` (default), `project`, or `global`. `project` and `both` need a bound project or `projectPath`.
+- `filters.scope` is `both` (default), `project`, or `global`.
 - Staging is hidden unless `filters.includeStaging` is `true`.
 - `hints` (topics, tags, links, categories) only boost ranking; they never filter.
 
 ## Write
 
 - **One sentence, one claim.** Two sentences are rejected (`NOT_ONE_SENTENCE`); over about 800 tokens is rejected (`TOO_LONG`).
-- `scope` is `project` (this repository) or `global` (every repository).
+- `scope` is `project` (this repository, the default) or `global` (every repository).
 - Built-in categories: `instruction`, `mistake`, `preference`, `decision`, `constraint`, `workflow`.
 - These are searchable at once: `instruction`, `decision`, `constraint`, `mistake`.
 - These start in staging and need `memory_promote`: `preference`, `workflow`, and every custom category.
@@ -66,7 +66,7 @@ Search returns plain text. Write tools return JSON; failures look like `{ "error
 
 | Code | Fix |
 |------|-----|
-| `PROJECT_NOT_BOUND` | Retry with `projectPath`, or call `memory_bind` for id-based tools. |
+| `PROJECT_NOT_BOUND` | The server found no project. Retry with `projectPath` (or `scope: "global"` on create), or call `memory_bind` for id-based tools. |
 | `INVALID_CATEGORY` | Call `memory_list_categories` and use an existing name. |
 | `NOT_ONE_SENTENCE` / `TOO_LONG` | Shorten to one sentence. |
 | `NOT_FOUND` | Get the right id from `memory_map`. |

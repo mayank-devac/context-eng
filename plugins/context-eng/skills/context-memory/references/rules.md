@@ -1,6 +1,6 @@
 # Memory tool rules
 
-The full contract for the context-eng MCP tools. Agents load a short version every session (the block between the `context-eng:start` and `context-eng:end` markers); this file has the details. When this file and the source code disagree, the source wins (`src/engine.ts`, `src/mcp.ts`).
+The full contract for the context-eng MCP tools. Agents load a short version every session (the block between the `context-eng:start` and `context-eng:end` markers); this file has the details. When this file and the source code disagree, the source wins (`src/memory/engine.ts`, `src/mcp/server.ts`).
 
 ## Lifecycle
 
@@ -11,7 +11,7 @@ write:  create → (staging?) promote → edit when stale → demote → delete 
 
 ## How an agent should use the tools
 
-1. **Bind a project.** A project is bound by MCP start with `--project`, by `projectPath` on a call, or by `memory_bind`. Without one, `global` operations work and `project`/`both` operations return `PROJECT_NOT_BOUND`; retry that call with `projectPath`.
+1. **Bind a project (usually automatic).** In order: `projectPath` on a call or `memory_bind`; MCP start with `--project`; otherwise, before the first call that reads project memory, the server binds the client's only `file://` MCP root, else the git top-level of its working directory. It never auto-binds the home folder, tries once per server, and never replaces an explicit bind. With no project, `global` operations work and `project`/`both` operations return `PROJECT_NOT_BOUND`; retry that call with `projectPath`.
 2. **Search first.** Call `memory_search` with the user's request as `query`. Use the returned text as context.
 3. **Handle no hits.** A reply that starts with `no matching memory.` means nothing matched. Continue without stored context.
 4. **Write rarely.** Save only a lasting claim: one sentence, in the right scope and category.
@@ -29,7 +29,7 @@ write:  create → (staging?) promote → edit when stale → demote → delete 
 
 | Tool             | Role                                                                                                                                                                                   |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `memory_bind`    | Bind an unbound server or switch the active project. Creates `~/.context/projects/<key>/` if missing. Normal project startup binds via `--project`. Does not write `AGENTS.md`.        |
+| `memory_bind`    | Switch the active project, or bind one when auto-bind found none. Creates `~/.context/projects/<key>/` if missing. Does not write `AGENTS.md`.                                       |
 | `memory_map`     | JSON index for `global`, `project`, or `both` (default). `lines_ids` align with `lines`. Staging also aligns `lines_categories`. A project map needs `projectPath` or a bound project. |
 | `memory_search`  | Retrieve relevant memory text with staleness and provenance metadata.                                                                                                                  |
 | `memory_create`  | Insert one claim. Missing custom categories are created.                                                                                                                               |
@@ -50,14 +50,14 @@ write:  create → (staging?) promote → edit when stale → demote → delete 
 | ------ | ---------------------------------------- | -------------------------------------------- |
 | Values | existing directory, or `.`               | `both` (default), `global`, `project`        |
 | Effect | sets `layout.projectPath` / `projectKey` | which catalogs search reads                  |
-| Writes | later `scope=project` create goes here   | create still takes `scope: global | project` |
+| Writes | later `scope=project` create goes here   | create `scope` defaults to `project`         |
 
 
 Bind requires an existing directory. Same key: no remount. Different key: close project DBs, open the new layout, refresh maps.
 
-`filters.scope = global` is valid before project binding. `project` or `both` requires a bound project; the engine never substitutes its process working directory.
+`filters.scope = global` is valid before project binding and never triggers auto-bind. `project` or `both` requires a bound project. The engine never guesses one; only the MCP server auto-binds (see step 1).
 
-Before binding, default `memory_map` and `memory_list_categories` return their global portions only; explicit project scope returns `PROJECT_NOT_BOUND`. Id-based edit/promote/demote/delete tools do not accept `projectPath`, so their unbound error instructs the caller to use `memory_bind` first.
+When no project is bound (auto-bind found none), default `memory_map` and `memory_list_categories` return their global portions only; explicit project scope returns `PROJECT_NOT_BOUND`. Id-based edit/promote/demote/delete tools do not accept `projectPath`, so their unbound error instructs the caller to use `memory_bind` first.
 
 ## Map
 
@@ -65,7 +65,7 @@ Before binding, default `memory_map` and `memory_list_categories` return their g
 
 Each collection lists promoted rows only, newest `created_at` first, at most 12. `lines_ids[i]` is the id of `lines[i]`.
 
-`staging.lines`, `staging.lines_ids`, and `staging.lines_categories` share that same index. Those rows are the newest staging notes by `created_at`, at most 12, not every staging note. `staging.searched` is false. Use `lines_categories[i]` with `lines_ids[i]` for edit, promote, demote, or delete.
+`staging.lines`, `staging.lines_ids`, and `staging.lines_categories` share that same index. Those rows are the newest staging notes by `created_at`, at most 12, not every staging note. `staging.searched` is false. `lines_ids[i]` alone is enough for edit, promote, demote, or delete.
 
 `map.md` is the text index and has no ids.
 
@@ -126,11 +126,11 @@ Content: one sentence / one claim. Whitespace collapsed. Empty → `EMPTY_CONTEN
 
 Labels: `subject` one value; `topics` / `tags` / `links` ≤10, each ≤64. `importance` 0–1, default 0.5.
 
-Create `scope` is `global` or `project` only (not `both`).
+Create `scope` is `global` or `project` (not `both`). Omitted, it is `project` when a project is bound; with none bound the call returns `PROJECT_NOT_BOUND` and asks for `scope: "global"` or `projectPath`.
 
 Edit can move to another category in the same scope. Destination auto-promote set → promoted; otherwise staging.
 
-Promote, demote, and delete locate by category plus `id`, the exact `line` text, or both. If both are sent and they are not the same note → `LINE_ID_MISMATCH`. If the line matches more than one note in that category → `AMBIGUOUS_LINE`. Missing → `NOT_FOUND`. Edit still locates by category + id.
+Edit locates by `id`; promote, demote, and delete locate by `id`, the exact `line` text, or both. The lookup covers every category, project before global. `category` (`currentCategory` on edit) is optional and narrows it to one category. If both id and line are sent and they are not the same note → `LINE_ID_MISMATCH`. If the line matches more than one note → `AMBIGUOUS_LINE`. Missing → `NOT_FOUND`.
 
 Delete requires `chat_id === staging`. Promoted → `NOT_STAGING` (“use memory_demote first”).
 
@@ -140,7 +140,7 @@ Delete requires `chat_id === staging`. Promoted → `NOT_STAGING` (“use memory
 | Code                   | When                                                                                                              |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `INVALID_PROJECT_PATH` | bind path is not an existing directory                                                                            |
-| `PROJECT_NOT_BOUND`    | project access before binding. Retry tools that accept `projectPath`; call `memory_bind` first for id-based tools |
+| `PROJECT_NOT_BOUND`    | project access with no project bound. Retry with `projectPath` (create: or `scope: "global"`); `memory_bind` for id-based tools |
 | `INVALID_SCOPE`        | create scope not `global`/`project`; search filter scope not `both`/`global`/`project`                            |
 | `INVALID_CATEGORY`     | bad name, or named search/locate cannot find it in selected scopes                                                |
 | `INVALID_CATEGORIES`   | provided list not 1–4, or not unique after normalize                                                              |
@@ -152,8 +152,8 @@ Delete requires `chat_id === staging`. Promoted → `NOT_STAGING` (“use memory
 | `EMPTY_CONTENT`        | content empty after trim                                                                                          |
 | `NOT_ONE_SENTENCE`     | more than one claim                                                                                               |
 | `TOO_LONG`             | content over 800 tokens                                                                                           |
-| `NOT_FOUND`            | id or line missing in that category                                                                               |
-| `AMBIGUOUS_LINE`       | line text matches more than one memory in that category                                                           |
+| `NOT_FOUND`            | id or line missing (in that category, when one is given)                                                          |
+| `AMBIGUOUS_LINE`       | line text matches more than one memory                                                                            |
 | `LINE_ID_MISMATCH`     | id and line were both sent and are not the same memory                                                            |
 | `NOT_STAGING`          | delete on a promoted row                                                                                          |
 

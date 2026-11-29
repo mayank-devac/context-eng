@@ -1,22 +1,34 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
+import { parseJsonObject } from "../lib/json-config.js";
+import { packageRoot } from "../lib/package-root.js";
 import {
   MAX_CATEGORY_LENGTH,
   MAX_FILTER_VALUE_LENGTH,
   MAX_FILTER_VALUES,
   MAX_HITS,
   MAX_SEARCH_CATEGORIES,
+  type Category,
+  type Scope,
 } from "../memory/categories.js";
-import { EngineError, type Engine } from "../memory/engine.js";
-import { renderMemoryContext, retrieveMemories, type RetrievalOutcome } from "../retrieval/retrieval.js";
-import {
-  TypeSafeRelevanceEvaluator,
-  type RelevanceEvaluator,
-} from "../retrieval/typesafe.js";
+import { EngineError, type Engine, type MemoryMapResult, type MemorySelector } from "../memory/engine.js";
+import { renderMemoryContext, retrieveMemories } from "../retrieval/retrieval.js";
+import type { RelevanceEvaluator } from "../retrieval/typesafe.js";
+import { ProjectBinder, type BinderOptions } from "./project-binder.js";
 
 const CategorySchema = z.string().min(1).max(MAX_CATEGORY_LENGTH);
+const SubjectSchema = z.string().max(MAX_FILTER_VALUE_LENGTH);
+const ImportanceSchema = z.number().min(0).max(1);
 const LabelArraySchema = z.array(z.string().min(1).max(MAX_FILTER_VALUE_LENGTH)).max(MAX_FILTER_VALUES);
+const LABELS_SHAPE = {
+  topics: LabelArraySchema.optional(),
+  tags: LabelArraySchema.optional(),
+  links: LabelArraySchema.optional(),
+};
 const ListFilterSchema = z.object({
   values: LabelArraySchema,
   match: z.enum(["any", "all"]).optional(),
@@ -33,73 +45,135 @@ const ProjectPathSchema = z
   .string()
   .optional()
   .describe(
-    "Workspace path. On PROJECT_NOT_BOUND, retry this call with this set. Absolute or `.`. Creates that project's DB if missing.",
+    "Project folder, absolute or `.`. Optional: the server finds the project from the client's workspace root or its git repository. Pass it to choose another project, or when a call returns PROJECT_NOT_BOUND.",
   );
+const ConfirmNewCategorySchema = z
+  .boolean()
+  .optional()
+  .describe("Set true only when retrying after NEAR_CATEGORY, to create the new category anyway.");
+const ONE_CLAIM = "One sentence, one claim, at most about 800 tokens.";
 
-function memorySelector(id: string | undefined, line: string | undefined): { id?: string; line?: string } {
+/** Names one memory for promote, demote and delete. */
+const TARGET_SHAPE = {
+  category: CategorySchema.optional().describe("Category holding the memory. Optional."),
+  id: z.string().optional().describe("Memory id from memory_map. Optional when line is set."),
+  line: z.string().optional().describe("Exact memory text from memory_map. Optional when id is set."),
+};
+
+interface StagingTool {
+  name: "memory_promote" | "memory_demote" | "memory_delete";
+  title: string;
+  description: string;
+  run: (engine: Engine, category: Category | undefined, target: MemorySelector) => unknown;
+}
+
+const NAME_IT = " Name it by id, exact line text, or both. Returns the memory as JSON.";
+const STAGING_TOOLS: readonly StagingTool[] = [
+  {
+    name: "memory_promote",
+    title: "Promote a memory",
+    description: `Make a staging memory searchable.${NAME_IT}`,
+    run: (engine, category, target) => engine.promote(category, target),
+  },
+  {
+    name: "memory_demote",
+    title: "Demote a memory",
+    description: `Move a searchable memory back to staging.${NAME_IT}`,
+    run: (engine, category, target) => engine.demote(category, target),
+  },
+  {
+    name: "memory_delete",
+    title: "Delete a staging memory",
+    description: `Delete a staging memory; demote a searchable one first.${NAME_IT}`,
+    run: (engine, category, target) => engine.delete(category, target),
+  },
+];
+
+/** Tools whose NEAR_CATEGORY error can be fixed by retrying with confirmNewCategory. */
+type RetryTool = "memory_create" | "memory_edit";
+
+function reply(text: string) {
+  return { content: [{ type: "text" as const, text }] };
+}
+
+function failure(text: string) {
+  return { isError: true as const, ...reply(text) };
+}
+
+/** Every tool but memory_search: the result as JSON, or an engine error as `{ error, message }`. */
+async function jsonReply(run: () => Promise<unknown>, retryTool?: RetryTool) {
+  try {
+    return reply(JSON.stringify(await run(), null, 2));
+  } catch (err) {
+    if (!(err instanceof EngineError)) throw err;
+    return failure(JSON.stringify({ error: err.code, message: errorText(err, retryTool) }));
+  }
+}
+
+/** memory_search answers in plain text, errors included. */
+async function textReply(run: () => Promise<string>) {
+  try {
+    return reply(await run());
+  } catch (err) {
+    if (!(err instanceof EngineError)) throw err;
+    return failure(err.code === "PROJECT_NOT_BOUND" ? `${err.code}: ${err.message}` : err.message);
+  }
+}
+
+function errorText(err: EngineError, retryTool: RetryTool | undefined): string {
+  if (err.code !== "NEAR_CATEGORY" || retryTool === undefined || err.near === undefined) return err.message;
+  const { requested, existing } = err.near;
+  return `"${requested}" is too close to existing category "${existing}". Use category "${existing}", or retry ${retryTool} with confirmNewCategory: true to create "${requested}". No memory was written.`;
+}
+
+/** memory_create's scope: as sent, else the bound project. Never a silent fall back to global. */
+function createScope(engine: Engine, scope: Scope | undefined): Scope {
+  if (scope !== undefined) return scope;
+  if (engine.projectPath !== undefined) return "project";
+  throw new EngineError(
+    "PROJECT_NOT_BOUND",
+    'no project is bound: pass scope: "global" to save global memory, or pass projectPath',
+  );
+}
+
+function scopedMap(engine: Engine, scope: "both" | Scope): Partial<MemoryMapResult> {
+  switch (scope) {
+    case "both":
+      return engine.map();
+    case "global":
+      return engine.map("global");
+    case "project":
+      return engine.map("project");
+  }
+}
+
+/** JSON drops the undefined map paths, so `maps` lists only the scopes returned. */
+function mapWithPaths(engine: Engine, scope: "both" | Scope) {
+  const index = scopedMap(engine, scope);
   return {
-    ...(id !== undefined ? { id } : {}),
-    ...(line !== undefined ? { line } : {}),
+    ...index,
+    maps: {
+      global: index.global === undefined ? undefined : engine.globalMapPath,
+      project: index.project === undefined ? undefined : engine.projectMapPath,
+    },
   };
 }
 
-function maybeBind(engine: Engine, projectPath: string | undefined): void {
-  if (projectPath !== undefined && projectPath.trim().length > 0) {
-    engine.bind(projectPath);
-  }
+/** Read from package.json so a release bump cannot leave the MCP handshake behind (invariant 11). */
+function packageVersion(): string {
+  const manifest = parseJsonObject(readFileSync(path.join(packageRoot(), "package.json"), "utf8"), "package.json");
+  if (typeof manifest.version !== "string") throw new Error("package.json has no version string");
+  return manifest.version;
 }
 
-function ok(result: unknown) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-}
+export type ServerOptions = Partial<BinderOptions>;
 
-function engineFail(err: EngineError, retryTool?: "memory_create" | "memory_edit") {
-  const message = err.code === "NEAR_CATEGORY" && retryTool && err.near
-    ? `"${err.near.requested}" is too close to existing category "${err.near.existing}". Use category "${err.near.existing}", or retry ${retryTool} with confirmNewCategory: true to create "${err.near.requested}". No memory was written.`
-    : err.message;
-  return {
-    isError: true as const,
-    content: [
-      {
-        type: "text" as const,
-        text: JSON.stringify({ error: err.code, message }),
-      },
-    ],
-  };
-}
-
-function handle(fn: () => unknown, retryTool?: "memory_create" | "memory_edit") {
-  try {
-    return ok(fn());
-  } catch (err) {
-    if (err instanceof EngineError) return engineFail(err, retryTool);
-    throw err;
-  }
-}
-
-async function handleSearch(engine: Engine, fn: () => Promise<RetrievalOutcome>) {
-  try {
-    const text = renderMemoryContext(await fn(), engine.projectPath);
-    return { content: [{ type: "text" as const, text }] };
-  } catch (err) {
-    if (err instanceof EngineError) {
-      const message = err.code === "PROJECT_NOT_BOUND" ? `${err.code}: ${err.message}` : err.message;
-      return {
-        isError: true as const,
-        content: [{ type: "text" as const, text: message }],
-      };
-    }
-    throw err;
-  }
-}
-
-export function createServer(
-  engine: Engine,
-  relevanceEvaluator: RelevanceEvaluator = new TypeSafeRelevanceEvaluator(),
-): McpServer {
-  const server = new McpServer({
-    name: "context-eng",
-    version: "0.2.0",
+export function createServer(engine: Engine, evaluator: RelevanceEvaluator, options: ServerOptions = {}): McpServer {
+  const server = new McpServer({ name: "context-eng", version: packageVersion() });
+  const binder = new ProjectBinder(engine, server.server, {
+    cwd: options.cwd ?? process.cwd(),
+    home: options.home ?? os.homedir(),
+    log: options.log ?? ((line) => process.stderr.write(`${line}\n`)),
   });
 
   server.registerTool(
@@ -107,22 +181,22 @@ export function createServer(
     {
       title: "Search memories",
       description:
-        "Search memories before work. query is required. Pass projectPath when no project is bound and scope is project or both; if this returns PROJECT_NOT_BOUND, retry the same call with projectPath. Categories, filters, hints, sort, and limit are optional. Global-only search needs no project. Small filtered sets go entirely to Jev; large sets merge FTS, exact hint-label, typo-retry, and fill candidates before Jev evaluates the first 90 in batches of 30. Hints boost retrieval but never act as hard filters. Up to 50 gated notes are returned. Missing, timed-out, or failed Jev falls back to local lexical and exact-label retrieval.",
+        "Search stored memories before work. Pass the user's request as query; everything else is optional. Returns memory text with each hit's last-updated date, category and project, or a reply starting with `no matching memory`. Reads the project and global memory unless filters.scope narrows it; staging is hidden unless filters.includeStaging is true. hints boost ranking but never filter.",
       annotations: { readOnlyHint: true },
       inputSchema: {
-        query: z.string().describe("The full agent request used for semantic or FTS5 relevance."),
+        query: z.string().describe("The user's request, in full."),
         categories: z
           .array(CategorySchema)
           .min(1)
           .max(MAX_SEARCH_CATEGORIES)
           .optional()
-          .describe("Optional unique categories to search; omit to search all available categories."),
+          .describe("1 to 4 existing categories to search. Omit to search all."),
         filters: z
           .object({
             scope: z.enum(["both", "global", "project"]).optional(),
             includeStaging: z.boolean().optional(),
-            minImportance: z.number().min(0).max(1).optional(),
-            subject: z.string().max(MAX_FILTER_VALUE_LENGTH).optional(),
+            minImportance: ImportanceSchema.optional(),
+            subject: SubjectSchema.optional(),
             topics: ListFilterSchema.optional(),
             tags: ListFilterSchema.optional(),
             links: ListFilterSchema.optional(),
@@ -136,37 +210,21 @@ export function createServer(
               .optional(),
           })
           .optional(),
-        hints: SearchHintsSchema.optional().describe(
-          "Optional topic, tag, link, and category boosts. These never replace the raw query or hard-filter results.",
-        ),
+        hints: SearchHintsSchema.optional().describe("Topic, tag, link and category boosts. They never filter."),
         sort: z
           .object({
             by: z.enum(["relevance", "updated", "created", "importance"]),
             order: z.enum(["asc", "desc"]).optional(),
           })
           .optional(),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(MAX_HITS)
-          .optional()
-          .describe(`Max hits, 1 to ${MAX_HITS}. Default ${MAX_HITS}.`),
+        limit: z.number().int().min(1).max(MAX_HITS).optional().describe(`Max hits, 1 to ${MAX_HITS}. Default ${MAX_HITS}.`),
         projectPath: ProjectPathSchema,
       },
     },
-    (args) =>
-      handleSearch(engine, async () => {
-        maybeBind(engine, args.projectPath);
-        const input = {
-          query: args.query,
-          ...(args.categories !== undefined ? { categories: args.categories } : {}),
-          ...(args.filters !== undefined ? { filters: args.filters } : {}),
-          ...(args.hints !== undefined ? { hints: args.hints } : {}),
-          ...(args.sort !== undefined ? { sort: args.sort } : {}),
-          ...(args.limit !== undefined ? { limit: args.limit } : {}),
-        };
-        return retrieveMemories(engine, input, relevanceEvaluator);
+    ({ projectPath, ...input }) =>
+      textReply(async () => {
+        await binder.prepare(projectPath, input.filters?.scope);
+        return renderMemoryContext(await retrieveMemories(engine, input, evaluator), engine.projectPath);
       }),
   );
 
@@ -175,40 +233,23 @@ export function createServer(
     {
       title: "Create a memory",
       description:
-        "Write one claim into a built-in or custom category database. A new name that is too similar to an existing category is rejected until the agent uses the existing category or retries with confirmNewCategory: true. Built-in durable categories auto-promote; custom categories start in staging.",
+        "Save one lasting claim. Returns the stored memory as JSON. scope defaults to project; use global for facts that hold in every repository. instruction, decision, constraint and mistake are searchable at once; preference, workflow and custom categories start in staging. A new category name too close to an existing one returns NEAR_CATEGORY.",
       annotations: { readOnlyHint: false },
       inputSchema: {
-        scope: z
-          .enum(["global", "project"])
-          .describe("Which database to write. global or project."),
-        category: CategorySchema.describe("Built-in or custom category; missing custom categories are created unless the name is too similar to an existing category."),
-        confirmNewCategory: z
-          .boolean()
-          .optional()
-          .describe("Retry-only override. Set true after NEAR_CATEGORY to explicitly create the requested new category."),
-        content: z.string().describe("One sentence. One claim. Hard cap 800 tokens."),
-        subject: z.string().max(MAX_FILTER_VALUE_LENGTH).optional(),
-        topics: LabelArraySchema.optional(),
-        tags: LabelArraySchema.optional(),
-        links: LabelArraySchema.optional(),
-        importance: z.number().min(0).max(1).optional().describe("0 to 1. Default 0.5."),
+        scope: z.enum(["global", "project"]).optional().describe("project (default) or global."),
+        category: CategorySchema.describe("Built-in or custom category. A missing custom category is created."),
+        confirmNewCategory: ConfirmNewCategorySchema,
+        content: z.string().describe(ONE_CLAIM),
+        subject: SubjectSchema.optional(),
+        ...LABELS_SHAPE,
+        importance: ImportanceSchema.optional().describe("0 to 1. Default 0.5."),
         projectPath: ProjectPathSchema,
       },
     },
-    (args) =>
-      handle(() => {
-        maybeBind(engine, args.projectPath);
-        return engine.create({
-          scope: args.scope,
-          category: args.category,
-          ...(args.confirmNewCategory !== undefined ? { confirmNewCategory: args.confirmNewCategory } : {}),
-          content: args.content,
-          ...(args.subject !== undefined ? { subject: args.subject } : {}),
-          ...(args.topics !== undefined ? { topics: args.topics } : {}),
-          ...(args.tags !== undefined ? { tags: args.tags } : {}),
-          ...(args.links !== undefined ? { links: args.links } : {}),
-          ...(args.importance !== undefined ? { importance: args.importance } : {}),
-        });
+    ({ projectPath, scope, ...fields }) =>
+      jsonReply(async () => {
+        await binder.prepare(projectPath, scope);
+        return engine.create({ ...fields, scope: createScope(engine, scope) });
       }, "memory_create"),
   );
 
@@ -216,58 +257,42 @@ export function createServer(
     "memory_edit",
     {
       title: "Edit a memory",
-      description: "Patch fields on an existing memory by id. Content still has the 800-token one-sentence cap. Changing category auto-promotes or demotes, and a near-duplicate new category requires a second call with confirmNewCategory: true.",
+      description:
+        "Change fields of a memory by id. Fields you leave out keep their value. Setting category moves the memory (and may promote or demote it). Returns the updated memory as JSON.",
       annotations: { readOnlyHint: false },
       inputSchema: {
-        currentCategory: CategorySchema.describe("Category database that currently contains the memory."),
-        id: z.string().describe("Memory id."),
-        content: z.string().optional().describe("Replacement text. One claim, hard cap 800 tokens."),
-        category: CategorySchema.optional().describe("Destination category; moves the memory when changed."),
-        confirmNewCategory: z
-          .boolean()
-          .optional()
-          .describe("Retry-only override. Set true after NEAR_CATEGORY to explicitly create the requested destination category."),
-        subject: z.string().max(MAX_FILTER_VALUE_LENGTH).nullable().optional(),
-        topics: LabelArraySchema.optional(),
-        tags: LabelArraySchema.optional(),
-        links: LabelArraySchema.optional(),
-        importance: z.number().min(0).max(1).optional().describe("Replacement importance, 0 to 1."),
+        currentCategory: CategorySchema.optional().describe("Category holding the memory now. Optional."),
+        id: z.string().describe("Memory id from memory_map."),
+        content: z.string().optional().describe(`Replacement text. ${ONE_CLAIM}`),
+        category: CategorySchema.optional().describe("New category; moves the memory."),
+        confirmNewCategory: ConfirmNewCategorySchema,
+        subject: SubjectSchema.nullable().optional().describe("null clears it."),
+        ...LABELS_SHAPE,
+        importance: ImportanceSchema.optional().describe("0 to 1."),
       },
     },
-    (args) =>
-      handle(() =>
-        engine.edit(args.currentCategory, args.id, {
-          ...(args.content !== undefined ? { content: args.content } : {}),
-          ...(args.category !== undefined ? { category: args.category } : {}),
-          ...(args.confirmNewCategory !== undefined ? { confirmNewCategory: args.confirmNewCategory } : {}),
-          ...(args.subject !== undefined ? { subject: args.subject } : {}),
-          ...(args.topics !== undefined ? { topics: args.topics } : {}),
-          ...(args.tags !== undefined ? { tags: args.tags } : {}),
-          ...(args.links !== undefined ? { links: args.links } : {}),
-          ...(args.importance !== undefined ? { importance: args.importance } : {}),
-        }),
-      "memory_edit"),
+    ({ currentCategory, id, ...patch }) =>
+      jsonReply(async () => {
+        await binder.prepare(undefined, "both");
+        return engine.edit(currentCategory, id, patch);
+      }, "memory_edit"),
   );
 
   server.registerTool(
     "memory_list_categories",
     {
       title: "List memory categories",
-      description:
-        "List current category names. Set scope to global or project, or omit it to list every available scope. An unbound server returns global categories only; explicit project scope requires projectPath or memory_bind.",
+      description: "List category names as JSON: global, plus the project's when one is bound. Set scope to list one.",
       annotations: { readOnlyHint: true },
       inputSchema: {
-        scope: z
-          .enum(["global", "project"])
-          .optional()
-          .describe("Optional category scope. Omit to list global and, when bound, project categories."),
+        scope: z.enum(["global", "project"]).optional().describe("Omit for both."),
         projectPath: ProjectPathSchema,
       },
     },
-    (args) =>
-      handle(() => {
-        maybeBind(engine, args.projectPath);
-        return engine.listCategoryNames(args.scope);
+    ({ projectPath, scope }) =>
+      jsonReply(async () => {
+        await binder.prepare(projectPath, scope);
+        return engine.listCategoryNames(scope);
       }),
   );
 
@@ -276,32 +301,17 @@ export function createServer(
     {
       title: "Memory map",
       description:
-        "JSON index with memory line IDs for global, project, or both scopes. An unbound default/both request returns the global portion only; explicit project scope needs a bound workspace or projectPath. Collection lines_ids align with lines; staging also includes aligned lines_categories.",
+        "JSON index of memories by category, with ids: lines_ids[i] is the id of lines[i]. Staging rows also give lines_categories[i]. Use it to find an id or category names.",
       annotations: { readOnlyHint: true },
       inputSchema: {
-        scope: z
-          .enum(["both", "global", "project"])
-          .optional()
-          .describe("Map scope. Defaults to both."),
+        scope: z.enum(["both", "global", "project"]).optional().describe("Defaults to both."),
         projectPath: ProjectPathSchema,
       },
     },
-    (args) =>
-      handle(() => {
-        maybeBind(engine, args.projectPath);
-        const index = args.scope === undefined || args.scope === "both"
-          ? engine.map()
-          : args.scope === "global"
-            ? engine.map("global")
-            : engine.map("project");
-        const includeGlobal = args.scope === undefined || args.scope === "both" || args.scope === "global";
-        return {
-          ...index,
-          maps: {
-            ...(includeGlobal ? { global: engine.globalMapPath } : {}),
-            ...("project" in index && index.project !== undefined ? { project: engine.projectMapPath } : {}),
-          },
-        };
+    ({ projectPath, scope = "both" }) =>
+      jsonReply(async () => {
+        await binder.prepare(projectPath, scope);
+        return mapWithPaths(engine, scope);
       }),
   );
 
@@ -310,69 +320,38 @@ export function createServer(
     {
       title: "Bind a project database",
       description:
-        "Bind this workspace. Creates ~/.context/projects/<key>/ if missing. Later scope=project writes go there. Does not write AGENTS.md.",
+        "Switch to another project folder; later project reads and writes go there. Creates its memory store if missing. Needed only when you change repositories or a call returns PROJECT_NOT_BOUND. Does not write AGENTS.md.",
       annotations: { readOnlyHint: false },
       inputSchema: {
-        projectPath: z
-          .string()
-          .describe("Existing workspace path to bind. Absolute or `.`."),
+        projectPath: z.string().describe("Existing project folder, absolute or `.`."),
       },
     },
-    (args) => handle(() => engine.bind(args.projectPath)),
+    ({ projectPath }) => jsonReply(async () => engine.bind(projectPath)),
   );
 
-  server.registerTool(
-    "memory_promote",
-    {
-      title: "Promote a memory",
-      description: "Move a staging memory into search. Pass id, the exact line text, or both. Both must name the same note.",
-      annotations: { readOnlyHint: false },
-      inputSchema: {
-        category: CategorySchema.describe("Category database containing the memory."),
-        id: z.string().optional().describe("Memory id. Optional when line is the exact memory text."),
-        line: z.string().optional().describe("Exact memory text from memory_map lines. Optional when id is set."),
+  for (const tool of STAGING_TOOLS) {
+    server.registerTool(
+      tool.name,
+      {
+        title: tool.title,
+        description: tool.description,
+        annotations: { readOnlyHint: false },
+        inputSchema: TARGET_SHAPE,
       },
-    },
-    (args) => handle(() => engine.promote(args.category, memorySelector(args.id, args.line))),
-  );
-
-  server.registerTool(
-    "memory_demote",
-    {
-      title: "Demote a memory",
-      description: "Move a searchable memory back to staging. Pass id, the exact line text, or both. Both must name the same note.",
-      annotations: { readOnlyHint: false },
-      inputSchema: {
-        category: CategorySchema.describe("Category database containing the memory."),
-        id: z.string().optional().describe("Memory id. Optional when line is the exact memory text."),
-        line: z.string().optional().describe("Exact memory text from memory_map lines. Optional when id is set."),
-      },
-    },
-    (args) => handle(() => engine.demote(args.category, memorySelector(args.id, args.line))),
-  );
-
-  server.registerTool(
-    "memory_delete",
-    {
-      title: "Delete a staging memory",
-      description: "Delete a staging memory. Pass id, the exact line text, or both. Both must name the same note. Promoted rows cannot be deleted.",
-      annotations: { readOnlyHint: false },
-      inputSchema: {
-        category: CategorySchema.describe("Category database containing the memory."),
-        id: z.string().optional().describe("Staging memory id. Optional when line is the exact memory text."),
-        line: z.string().optional().describe("Exact memory text from memory_map lines. Optional when id is set."),
-      },
-    },
-    (args) => handle(() => engine.delete(args.category, memorySelector(args.id, args.line))),
-  );
+      ({ category, ...target }) =>
+        jsonReply(async () => {
+          await binder.prepare(undefined, "both");
+          return tool.run(engine, category, target);
+        }),
+    );
+  }
 
   return server;
 }
 
-export async function runStdio(engine: Engine, relevanceEvaluator?: RelevanceEvaluator): Promise<void> {
-  const server = createServer(engine, relevanceEvaluator);
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+export async function runStdio(engine: Engine, evaluator: RelevanceEvaluator): Promise<void> {
+  const server = createServer(engine, evaluator);
+  await server.connect(new StdioServerTransport());
 
   await new Promise<void>((resolve) => {
     let finished = false;
@@ -384,11 +363,7 @@ export async function runStdio(engine: Engine, relevanceEvaluator?: RelevanceEva
         resolve();
       });
     };
-    process.stdin.on("end", () => {
-      setTimeout(finish, 200);
-    });
-    process.stdin.on("close", () => {
-      setTimeout(finish, 200);
-    });
+    process.stdin.on("end", () => setTimeout(finish, 200));
+    process.stdin.on("close", () => setTimeout(finish, 200));
   });
 }

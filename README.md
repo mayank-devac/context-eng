@@ -600,7 +600,7 @@ npm run release -- minor     # or major, or an exact version like 0.2.0
 
 1. Checks the npm login and the `master` branch, and asks before including uncommitted changes.
 2. Runs `npm ci`, lint, both typechecks, and the tests.
-3. Bumps the version in `package.json`, `package-lock.json`, `src/mcp/server.ts`, the plugin manifests, and the Claude Code marketplace entry, checks the plugin, builds, and shows the package contents.
+3. Bumps the version in `package.json`, `package-lock.json`, the plugin manifests, and the Claude Code marketplace entry, checks the plugin, builds, and shows the package contents.
 4. Asks for confirmation, then commits `Release <version>`, tags `v<version>`, runs `npm publish`, and pushes the commit and tag.
 5. Installs the new version on this machine (the same steps as `npm run update-device`).
 
