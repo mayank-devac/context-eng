@@ -185,14 +185,18 @@ function build(form: Form, values: Values): Command {
     case "init --postsession":
       return initHooks(values);
     case "init --<host>-only":
-      return {
-        name: "init-pointers",
-        hosts: POINTER_HOST_FLAGS.filter((flag) => values[flag]).map((flag) => hostOfFlag(flag)),
-        scope: oneOf(values.scope ?? (values.project === undefined ? "global" : "project"), SCOPE_CHOICES,
-          "scope must be one of: global, project, both"),
-        project: values.project,
-      };
+      return initPointers(values);
   }
+}
+
+function initPointers(values: Values): Command {
+  const hosts = POINTER_HOST_FLAGS.filter((flag) => values[flag]).map((flag) => hostOfFlag(flag));
+  const scope = oneOf(values.scope ?? (values.project === undefined ? "global" : "project"), SCOPE_CHOICES,
+    "scope must be one of: global, project, both");
+  // Refuse before any write: otherwise the global file is written and then the project one fails.
+  const wantsProjectFile = scope !== "global" && hosts.some((host) => "project" in HOST_SPECS[host].rules);
+  if (wantsProjectFile && values.project === undefined) throw new Error("scope project or both requires --project <path>");
+  return { name: "init-pointers", hosts, scope, project: values.project };
 }
 
 function initHooks(values: Values): Command {

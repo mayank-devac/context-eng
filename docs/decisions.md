@@ -6,6 +6,8 @@ Why the code is the way it is. Rules for agents live in `CLAUDE.md` / `AGENTS.md
 
 - **`cli/main.ts` imports each command's modules lazily.** The recall hook runs on every prompt with a 5 s budget. Loading the MCP SDK, zod and the installers it never uses was the largest fixed cost.
 - **The MCP server answers the handshake before the TypeSafe key is read.** A macOS keychain read can wait on a permission dialog, and the host would time out the server. Only `memory_search` awaits the key. This is safe only because `loadTypeSafeApiKey` never rejects. Keep it that way, or attach a `.catch` where the promise is created.
+- **The home-folder guard compares real paths on both sides.** `home` and the git top-level were real paths, but an MCP root was not, so a symlinked home slipped through (found by the phase 6 code review). `decideAutoBinding` takes a `realPath` function so it stays pure.
+- **Per-host notes live in `HOST_SPECS` too** (`rules.globalNote`), not in an `id === "opencode"` branch of the pointer writer.
 - **A write rewrites only its own scope's map files.** Rewriting both scopes read every category database twice per write.
 
 ## MCP (2026-11-29, overhaul phase 4b)

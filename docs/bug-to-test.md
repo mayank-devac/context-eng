@@ -33,3 +33,6 @@ Every bug fixed in git history, and the test that stops it from coming back. "Pr
 | 4a | `upsertMarkedBlock` deleted user text after a stray start marker, and appended a duplicate block after a stray end marker | `test/invariants/hosts.test.ts` "is idempotent and never deletes the user's text, for any mix of stray markers" (property), "keeps the user's text around…" (2 cases) |
 | 4a | Rewriting a Cursor rule added one blank line on every run | `test/cli/main.test.ts` "keeps a Cursor rule byte-identical when rewritten with the same block" |
 | 4b | The MCP server reported a hard-coded version `"0.2.0"` | `test/invariants/mcp.test.ts` "the version in the MCP handshake equals package.json's version" |
+| 6 | Auto-bind compared the client's MCP root with the home folder as strings, so a symlinked home could be bound | `test/mcp/bind-decision.test.ts` "refuses a root that reaches the home folder through a symlink" |
+| 6 | `init --cursor-only --scope both` without `--project` wrote the global rule, then failed | `test/cli/main.test.ts` "…scope project or both requires --project" (parse-time refusal) |
+| 6 | doctor called a TOML file "not valid JSON" when a `command` string used a TOML-only escape | `test/hosts/doctor.test.ts` "asks for a hand check when a Codex TOML string is not JSON…" |

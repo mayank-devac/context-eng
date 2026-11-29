@@ -4,7 +4,7 @@ import path from "node:path";
 import { MARKER_END, MARKER_START } from "../constants/strings.js";
 import { readOptional } from "../lib/fs.js";
 import { readPrompt } from "../lib/package-root.js";
-import { HOST_SPECS, opencodeRulesFile } from "../hosts/specs.js";
+import { HOST_SPECS } from "../hosts/specs.js";
 import { resolveProjectPath } from "../memory/paths.js";
 import type { ScopeChoice } from "../memory/categories.js";
 import type { PointerHost } from "./commands.js";
@@ -91,12 +91,10 @@ export function writeGlobalPointer(host: PointerHost, block: string, place: Poin
   const home = place.home ?? os.homedir();
   const env = place.env ?? process.env;
   const { rules } = HOST_SPECS[host];
-  // OpenCode's file depends on what exists, so read it before writing.
-  const opencode = host === "opencode" ? opencodeRulesFile(home, env) : undefined;
+  // The note depends on which files exist, so read it before writing.
+  const note = "globalNote" in rules ? rules.globalNote(home, env) : undefined;
   const file = writePointerFile(block, rules.global(home, env), "frontmatter" in rules && rules.frontmatter);
-  if (!opencode?.claudeFallback) return file;
-  return `${file} (OpenCode reads it while ${opencode.agentsFile} is absent; Claude Code reads it too. ` +
-    "If you create that AGENTS.md later, rerun context-eng init --opencode-only)";
+  return note === undefined ? file : `${file} ${note}`;
 }
 
 /** `init --<host>-only`: the global and/or project rules file of each host. Returns the lines to print. */

@@ -38,10 +38,11 @@ type InitPointersCommand = Extract<Command, { name: "init-pointers" }>;
 
 const YES = /^y(?:es)?$/i;
 
-/** A terminal user who did not pass --yes can be asked questions. */
 /**
  * How init may talk to the user: `ask` (a terminal, no --yes), `yes` (--yes: take the defaults,
- * still on a terminal or not), or `headless` (no terminal, no --yes: change no global file).
+ * still on a terminal or not), or `headless` (no terminal, no --yes). Plain `init` changes no global
+ * file when headless; `init --recall` / `--postsession` were asked for explicitly, so they still
+ * install into every detected host, as with `yes`.
  */
 type InitMode = "ask" | "yes" | "headless";
 const initMode = (yes: boolean): InitMode => (yes ? "yes" : process.stdin.isTTY === true ? "ask" : "headless");

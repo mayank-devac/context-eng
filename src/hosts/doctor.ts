@@ -70,13 +70,13 @@ function codexServer(file: string, text: string, exists: Exists): DoctorFinding[
   let args: string[] = [];
   for (const line of lines) {
     const commandMatch = /^\s*command\s*=\s*"((?:[^"\\]|\\.)*)"/.exec(line);
-    if (commandMatch?.[1] !== undefined) command = JSON.parse(`"${commandMatch[1]}"`) as string;
     const argsMatch = /^\s*args\s*=\s*(\[.*\])\s*$/.exec(line);
-    if (argsMatch?.[1] === undefined) continue;
+    // TOML strings and arrays are close to JSON but not the same (\U escapes, literal strings).
     try {
-      args = (JSON.parse(argsMatch[1]) as unknown[]).map(String);
+      if (commandMatch?.[1] !== undefined) command = JSON.parse(`"${commandMatch[1]}"`) as string;
+      if (argsMatch?.[1] !== undefined) args = (JSON.parse(argsMatch[1]) as unknown[]).map(String);
     } catch {
-      return [serverFinding(file, "warn", "could not read args; check it by hand")]; // TOML arrays are not always JSON.
+      return [serverFinding(file, "warn", `could not read ${argsMatch ? "args" : "command"}; check it by hand`)];
     }
   }
   return [checkLaunch(file, SERVER, [command, ...args], exists)];

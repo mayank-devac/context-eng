@@ -168,6 +168,10 @@ describe("pointer file locations", () => {
     expect(parseCommand(["init", "--cursor-only", "--project", "/repo"])).toMatchObject({ scope: "project" });
     expect(parseCommand(["init", "--claude-only", "--scope", "both", "--project", "/repo"])).toMatchObject({ scope: "both" });
     expect(parseCommand(["init", "--claude-only", "--scope", "global", "--project", "/repo"])).toMatchObject({ scope: "global" });
+    // Refused at parse time, so the global file is never written before the error.
+    expect(() => parseCommand(["init", "--cursor-only", "--scope", "both"])).toThrow("scope project or both requires --project <path>");
+    // Codex keeps only a global file, so it needs no project.
+    expect(parseCommand(["init", "--codex-only", "--scope", "both"])).toMatchObject({ scope: "both" });
   });
 });
 

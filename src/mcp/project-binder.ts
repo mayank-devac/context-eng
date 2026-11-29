@@ -56,6 +56,7 @@ export class ProjectBinder {
       roots: await readRoots(this.server),
       gitTopLevel: findGitTopLevel(resolveProjectPath(this.options.cwd)),
       home: resolveProjectPath(this.options.home),
+      realPath: resolveProjectPath,
     };
   }
 

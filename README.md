@@ -368,7 +368,7 @@ The terminal command itself does not install hooks. Use the prompt-box setup abo
 
 `memory_search` can omit categories to search every category available in the selected scope. Supplying one to four categories narrows the search. Filters are applied before retrieval:
 
-- An MCP server started without `--project` binds a project on the first call that reads project memory (see [Server and environment](#server-and-environment)). If it finds none, project and both-scope calls return `PROJECT_NOT_BOUND` until a call passes `projectPath` or you call `memory_bind`. Global-only calls always work.
+- An MCP server started without `--project` binds a project on the first call that reads project memory (see [Server and environment](#server-and-environment)). If it finds none, project and both-scope calls return `PROJECT_NOT_BOUND` until a call passes `projectPath` or you call `memory_bind`. Global-only search, create, map and category calls always work; the id-based tools (edit, promote, demote, delete) need a bound project, because an id may live in either scope.
 - With `TYPESAFE_API_KEY`, searches with at most 60 eligible rows and 12,000 eligible tokens send every row to Jev. Larger searches merge FTS5 matches, exact hint-label matches, one conservative typo retry, and priority fill; Jev evaluates the first 90 in batches of 30.
 - Optional `hints.topics`, `hints.tags`, `hints.links`, and `hints.categories` boost candidate selection but never act as hard filters. Exact label matches are preserved in the local fallback.
 - Without the key, or when Jev fails or exceeds its 10-second request deadline (`DEFAULT_JEV_TIMEOUT_MS`, locked), the tool uses local lexical and exact-label retrieval.

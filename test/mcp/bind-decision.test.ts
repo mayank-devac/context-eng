@@ -9,7 +9,7 @@ const OTHER = "/home/ada/code/other";
 const fileUri = (folder: string) => pathToFileURL(folder).href;
 
 function facts(roots: RootsFact, gitTopLevel?: string): AutoBindFacts {
-  return { roots, gitTopLevel, home: HOME };
+  return { roots, gitTopLevel, home: HOME, realPath: (folder) => folder };
 }
 
 describe("decideAutoBinding: which project a call binds when it names none", () => {
@@ -60,5 +60,16 @@ describe("decideAutoBinding: which project a call binds when it names none", () 
       const decision = decideAutoBinding(facts(rootsFact, git));
       expect(decision.kind === "none" || decision.path !== HOME).toBe(true);
     }));
+  });
+  it("refuses a root that reaches the home folder through a symlink", () => {
+    // /home/ada is a symlink to /data/home/ada; `home` arrives already resolved.
+    const realPath = (folder: string) => folder.replace(/^\/home\/ada(?=\/|$)/, "/data/home/ada");
+    const decision = decideAutoBinding({
+      roots: { kind: "listed", uris: [fileUri(HOME)] },
+      gitTopLevel: undefined,
+      home: "/data/home/ada",
+      realPath,
+    });
+    expect(decision.kind).toBe("none");
   });
 });

@@ -47,13 +47,17 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 }
 
 async function runMcp(command: Extract<Command, { name: "mcp" }>): Promise<void> {
-  const [{ Engine }, { runStdio }, { loadTypeSafeEvaluator }] = await Promise.all([
+  const [{ Engine }, { runStdio }, { loadTypeSafeEvaluator, TypeSafeRelevanceEvaluator }] = await Promise.all([
     import("../memory/engine.js"),
     import("../mcp/server.js"),
     import("../retrieval/typesafe.js"),
   ]);
   // Not awaited: the key loads while the server opens storage and answers the handshake.
-  const evaluator = loadTypeSafeEvaluator();
+  // The catch keeps a pending rejection from killing the server; search then stays local.
+  const evaluator = loadTypeSafeEvaluator().catch((error: unknown) => {
+    process.stderr.write(`[context-eng] TypeSafe key unavailable (${error instanceof Error ? error.name : "UnknownError"}); search stays local.\n`);
+    return new TypeSafeRelevanceEvaluator({ apiKey: "" });
+  });
   await runStdio(new Engine(command.project === undefined ? {} : { projectPath: command.project }), evaluator);
 }
 

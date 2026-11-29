@@ -13,6 +13,7 @@ export type { Scope as InstallScope } from "../memory/categories.js";
 import type { Scope as InstallScope } from "../memory/categories.js";
 export interface McpLaunch { command: string; args: string[] }
 type HomeFile = (home: string, env: NodeJS.ProcessEnv) => string;
+type HomeNote = (home: string, env: NodeJS.ProcessEnv) => string | undefined;
 
 interface HostSpec {
   detect: { command: string; paths: (home: string, env: NodeJS.ProcessEnv) => string[] };
@@ -22,7 +23,8 @@ interface HostSpec {
     | { format: "toml"; file: string }
     | { format: "opencode" };
   /** The instructions pointer; `project` is relative to the project root. Cursor's .mdc rules need frontmatter. */
-  rules: { global: HomeFile; project?: string; frontmatter?: boolean };
+  /** `globalNote`: what init adds after the global file's path, when the host may not load that file later. */
+  rules: { global: HomeFile; project?: string; frontmatter?: boolean; globalNote?: HomeNote };
   /**
    * Where `init --recall` / `--postsession` install, relative to home or the project root.
    * `alsoLoaded`: project hook files the host also reads, which init never writes but must not duplicate.
@@ -63,7 +65,16 @@ export const HOST_SPECS = {
   opencode: {
     detect: { command: "opencode", paths: (home, env) => [opencodeConfigDir(home, env), path.join(home, ".opencode")] },
     mcp: { format: "opencode" },
-    rules: { global: (home, env) => opencodeRulesFile(home, env).file },
+    rules: {
+      global: (home, env) => opencodeRulesFile(home, env).file,
+      globalNote: (home, env) => {
+        const { agentsFile, claudeFallback } = opencodeRulesFile(home, env);
+        return claudeFallback
+          ? `(OpenCode reads it while ${agentsFile} is absent; Claude Code reads it too. ` +
+            "If you create that AGENTS.md later, rerun context-eng init --opencode-only)"
+          : undefined;
+      },
+    },
     // OpenCode has no shell prompt hook, so recall and postsession are custom commands instead.
     memory: { kind: "commands", global: (home, env) => path.join(opencodeConfigDir(home, env), "commands"), project: ".opencode/commands" },
   },
