@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   }
 }
 
-/** Rule B4: the flags become one SearchInput, or the run stops before any storage is opened. */
+/** The flags become one SearchInput, or the run stops before any storage is opened. */
 function searchInput(values: { input?: string; query?: string; scope?: string }): SearchInput {
   const { input, query, scope } = values;
   if (input !== undefined && query !== undefined) throw new Error("use either --input or --query, not both");

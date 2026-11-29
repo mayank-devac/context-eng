@@ -46,7 +46,7 @@ type Form = "mcp" | "doctor" | "recall" | "hook" | "postsession" | "init" | "ini
 const HOOK_HOST_FLAGS = ["claude-only", "codex-only", "opencode-only"] as const satisfies readonly Flag[];
 const POINTER_HOST_FLAGS = ["codex-only", "opencode-only", "cursor-only", "claude-only"] as const satisfies readonly Flag[];
 
-/** Rule B4: each form names the flags it accepts; anything else is refused before any work starts. */
+/** Each form names the flags it accepts; anything else is refused before any work starts. */
 const ACCEPTS: Record<Form, readonly Flag[]> = {
   mcp: ["project"],
   doctor: ["project"],

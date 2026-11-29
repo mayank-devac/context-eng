@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { errorMessage } from "../lib/errors.js";
-import { isMissingFile } from "../lib/fs.js";
 import { formatHostReport, installHosts, type DurableRuntime } from "../hosts/harness.js";
 import { promptHarnessChoice } from "../hosts/host-menu.js";
 import {
@@ -38,11 +37,7 @@ const canAsk = (yes: boolean) => process.stdin.isTTY === true && !yes;
 /** Resolves `project` (or CONTEXT_ENG_PROJECT, or the working directory) and checks it is a directory. */
 export function existingDirectory(project: string | undefined, message: (resolved: string) => string): string {
   const resolved = resolveProjectPath(project);
-  try {
-    if (statSync(resolved).isDirectory()) return resolved;
-  } catch (error) {
-    if (!isMissingFile(error)) throw error;
-  }
+  if (statSync(resolved, { throwIfNoEntry: false })?.isDirectory() === true) return resolved;
   throw new Error(message(resolved));
 }
 

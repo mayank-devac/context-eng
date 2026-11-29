@@ -109,7 +109,7 @@ function jevRequest(query: string, batch: readonly SearchHit[]) {
   };
 }
 
-/** Rule B4: exactly `count` scores, each in [0, 1], or a TypeSafeError naming what is wrong. */
+/** Exactly `count` scores, each in [0, 1], or a TypeSafeError naming what is wrong. */
 function jevScores(body: unknown, count: number): number[] {
   const answers = plainObject(body) ? body.answers : undefined;
   if (!plainObject(answers)) throw new TypeSafeError("TypeSafe relevance evaluation returned an invalid response.");

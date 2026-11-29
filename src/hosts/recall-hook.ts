@@ -67,7 +67,7 @@ export function parseRecallHarness(value: string): RecallHarness {
   return value;
 }
 
-/** Rule B4: anything but a well-formed object throws; other hook events are skipped. */
+/** Anything but a well-formed object throws; other hook events are skipped. */
 export function planRecall(raw: unknown, harness: RecallHarness, mode: RecallMode): RecallPlan {
   if (mode === "off") return { kind: "skip" };
   if (!plainObject(raw)) throw new Error("hook input must be a JSON object");
@@ -189,10 +189,11 @@ async function recallMemories(query: string, projectPath: string, options: Recal
       jevTimeoutMs: RELEVANCE_TIMEOUT_MS,
     });
     const { result } = await retrieveMemories(engine, { query, limit: 5 }, evaluator);
+    const project = engine.layout.projectPath;
     return result.hits.map((hit: SearchHit) => ({
       content: hit.content,
       category: hit.category,
-      project: hit.scope === "global" ? "global" : engine.projectPath ?? "unbound",
+      project: hit.scope === "global" ? "global" : project,
       updated: new Date(hit.updated_at * 1000).toISOString(),
     }));
   } finally {
