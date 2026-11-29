@@ -1,4 +1,26 @@
-# context-eng 
+# context-eng
+
+<p align="center">
+  <a href="https://github.com/mayank-devac/context-eng/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mayank-devac/context-eng/actions/workflows/ci.yml/badge.svg?branch=master"></a>
+  <a href="https://www.npmjs.com/package/context-eng"><img alt="npm version" src="https://img.shields.io/npm/v/context-eng.svg"></a>
+  <a href="https://www.npmjs.com/package/context-eng"><img alt="npm downloads" src="https://img.shields.io/npm/dm/context-eng.svg"></a>
+  <a href="https://nodejs.org"><img alt="Node.js" src="https://img.shields.io/node/v/context-eng.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
+</p>
+
+<p align="center">
+  <img alt="Windows supported" src="https://img.shields.io/badge/Windows-supported-007ec6">
+  <img alt="macOS supported" src="https://img.shields.io/badge/macOS-supported-007ec6">
+  <img alt="Linux supported" src="https://img.shields.io/badge/Linux-supported-007ec6">
+</p>
+
+<p align="center">
+  <a href="INSTALL.md"><img alt="Claude Code supported" src="https://img.shields.io/badge/Claude_Code-supported-8a2be2"></a>
+  <a href="INSTALL.md"><img alt="Codex supported" src="https://img.shields.io/badge/Codex-supported-8a2be2"></a>
+  <a href="INSTALL.md"><img alt="Cursor supported" src="https://img.shields.io/badge/Cursor-supported-8a2be2"></a>
+  <a href="INSTALL.md"><img alt="OpenCode supported" src="https://img.shields.io/badge/OpenCode-supported-8a2be2"></a>
+  <a href="INSTALL.md"><img alt="Antigravity supported" src="https://img.shields.io/badge/Antigravity-supported-8a2be2"></a>
+</p>
 
 Local project memory router for Codex, Claude Code, Cursor, OpenCode, and Antigravity. Memories live in one SQLite database per each category, with SQLite FTS5 for local retrieval and TypeSafe Jev filtering for semantic relevance.
 
