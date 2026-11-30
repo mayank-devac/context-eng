@@ -14,10 +14,11 @@
 set -euo pipefail
 set -f # no globbing while splitting words
 
-# Without jq we cannot read the input or build output: block (exit 2) rather than allow blindly.
+# Without jq we cannot read the input. Fail open: a missing optional tool must not block every
+# command in a fresh clone; the normal permission flow still applies.
 if ! command -v jq >/dev/null 2>&1; then
-  echo "validate-bash.sh: jq is required" >&2
-  exit 2
+  echo "validate-bash.sh: jq not found, skipping command validation (install jq to enable it)" >&2
+  exit 0
 fi
 
 # Read input from stdin

@@ -7,10 +7,11 @@
 
 set -euo pipefail
 
-# Without jq we cannot read the input or build output: block (exit 2) rather than allow blindly.
+# Without jq we cannot read the input. Fail open: a missing optional tool must not stop every
+# write in a fresh clone; the normal permission flow still applies.
 if ! command -v jq >/dev/null 2>&1; then
-  echo "validate-write.sh: jq is required" >&2
-  exit 2
+  echo "validate-write.sh: jq not found, skipping write validation (install jq to enable it)" >&2
+  exit 0
 fi
 
 # Read input from stdin

@@ -167,3 +167,24 @@ describe("validate-write.sh", () => {
     expect(run("validate-write.sh", "{bad")).toMatchObject({ status: 0, decision: "deny" });
   });
 });
+
+describe("without jq", () => {
+  /** PATH with no jq on it; bash is spawned by absolute path so it still starts. */
+  function runWithoutJq(script: string, stdin: string) {
+    const result = spawnSync("/bin/bash", [path.join(EXAMPLES, script)], {
+      input: stdin,
+      encoding: "utf8",
+      env: { PATH: "/nonexistent" },
+    });
+    return { status: result.status, stdout: result.stdout.trim(), stderr: result.stderr };
+  }
+
+  it.each([
+    ["validate-bash.sh", event("Bash", { command: "rm -rf /" })],
+    ["validate-write.sh", event("Write", { file_path: "/etc/passwd", content: "x" })],
+  ])("%s fails open with a warning instead of blocking", (script, stdin) => {
+    const result = runWithoutJq(script, stdin);
+    expect(result).toMatchObject({ status: 0, stdout: "" });
+    expect(result.stderr).toContain("jq not found");
+  });
+});
