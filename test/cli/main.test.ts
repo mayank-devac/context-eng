@@ -80,7 +80,7 @@ describe.skipIf(process.platform === "win32")("promptHookSetup", () => {
     const pending = ["yes", "automatic", "yes", "y"];
     const result = await promptHookSetup({ ask: async (question) => { questions.push(question); return pending.shift()!; } });
     expect(questions.at(-2)).toContain("manual postsession");
-    expect(questions.at(-2)).toContain("$postsession");
+    expect(questions.at(-2)).toContain("/postsession");
     expect(questions.at(-2)!.split("\n").at(-1)).toBe("Install it? [y/N] ");
     // The hook is offered by name with its description, so the user knows what it does before saying yes.
     expect(questions.at(-1)).toContain("prompt-enhance hook");

@@ -193,7 +193,7 @@ type TableRow = [label: string, text: string];
 
 const POSTSESSION_ROWS: TableRow[] = [
   ["Installs", "manual postsession saving"],
-  ["Command", " /postsession "],
+  ["Command", "/postsession"],
   ["Does", "Saves lessons from the session to memory"],
   ["Runs it?", "Only when you type the command"],
 ];

@@ -24,6 +24,47 @@
 
 Local project memory router for Codex, Claude Code, Cursor, OpenCode, and Antigravity. Memories live in one SQLite database per each category, with SQLite FTS5 for local retrieval and TypeSafe Jev filtering for semantic relevance.
 
+## Features
+
+### Memory
+
+| Feature | Context: why it helps | How to use |
+| --- | --- | --- |
+| Project and global memory | Keeps one repo's facts apart from facts that apply everywhere | `scope: project` or `global` ([details](#project-and-global)) |
+| Categories | Groups decisions, mistakes, constraints, preferences, workflows, instructions and your own categories | `memory_list_categories` |
+| Staging | Preferences, workflows and custom categories stay out of search until you approve them | `memory_promote`, `memory_demote` |
+| Memory management | Save, fix, browse and remove memories from your agent | `memory_create`, `memory_edit`, `memory_map`, `memory_delete` ([tools](#tools)) |
+| Duplicate category guard | Stops near-identical names such as `batch-probe` and `batch_probe` | Automatic ([details](#data-layout-and-migration)) |
+
+### Search
+
+| Feature | Context: why it helps | How to use |
+| --- | --- | --- |
+| Local search | Works offline and without a key, using SQLite FTS5 | Automatic |
+| Semantic relevance | TypeSafe Jev keeps only memories that fit your prompt, with local fallback if it fails | Add a key in `context-eng init` ([details](#search-behavior)) |
+| Filters and hints | Narrow by topic, tag, link, time or importance; hints only boost ranking | `memory_search` ([example](#memory-search)) |
+| Automatic project detection | The agent reads the right repo's memory without setup | Automatic, or `memory_bind` |
+
+### Prompt box and terminal
+
+| Feature | Context: why it helps | How to use |
+| --- | --- | --- |
+| Manual recall | See past context before starting a task | `/recall` or `$recall` ([setup](#recall-from-the-agent-prompt-box)) |
+| Automatic recall | Adds relevant memories before every prompt (Claude Code, Codex) | `context-eng init --recall automatic` |
+| Postsession save | Saves at most one new learning, only when you ask | `/postsession` or `$postsession` ([setup](#save-a-learning-manually)) |
+| Prompt reframe | Rewrites a rough prompt with expert terms and a "done when" line | `/prompt-reframe` ([setup](#reframe-a-prompt-before-you-send-it)) |
+| Terminal recall | Fetch context to paste into any agent | `context-eng recall --query "..."` ([details](#recall-memories-from-a-terminal)) |
+
+### Setup and safety
+
+| Feature | Context: why it helps | How to use |
+| --- | --- | --- |
+| Guided setup | Connects Claude Code, Codex, Cursor and OpenCode and keeps your other settings | `context-eng init` |
+| Plugin | One package for Claude Code, Codex, Cursor, Antigravity and OpenCode | [INSTALL.md](INSTALL.md) |
+| Health check | Finds broken or slow startup entries without changing files | `context-eng doctor` |
+| Secure key storage | The API key stays in your OS keychain, not in the project | `context-eng init` |
+| Safe changes | Hook setup rolls back on failure and a copy limit stops process loops | Automatic ([details](#built-in-safety-014)) |
+
 ## Install with your agent
 
 Copy this into your coding agent's prompt:
