@@ -172,7 +172,7 @@ read -r -p "Publish context-eng@$VERSION to npm? [y/N] " answer
 
 say "Committing and tagging v$VERSION"
 git add -A
-git commit -m "Release $VERSION" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -m "🔖 Release $VERSION"
 STAGE="committed"
 git tag -a "v$VERSION" -m "Release $VERSION"
 
