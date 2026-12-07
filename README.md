@@ -39,40 +39,52 @@ Or follow [INSTALL.md](INSTALL.md) yourself. It covers the plugin for Claude Cod
 - Requires Node.js 20 or newer.
 - Run the command from within your project repository, not from your home directory.
 
-### Install with one command
+### Install
+
+Pick one. Both install the CLI globally and run `context-eng init`.
+
+<details open>
+<summary><strong>curl</strong> (one line)</summary>
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mayank-devac/context-eng/master/install.sh | sh
 ```
 
-[`install.sh`](install.sh) checks for Node.js 20+, runs the global npm install below, then `context-eng init`. To pass flags to `init`, put them after `sh -s --`:
+[`install.sh`](install.sh) checks for Node.js 20+, then runs the npm steps below. Pass flags to `init` after `sh -s --`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mayank-devac/context-eng/master/install.sh | sh -s -- --recall manual
 ```
 
-### Install (recommended)
+</details>
 
-Install the command globally, then run setup:
+<details>
+<summary><strong>npm</strong> (one line or step by step)</summary>
 
-```sh
-npm install -g context-eng@latest
-```
-
-#### 2. Set up context-eng
-
-```sh
-context-eng init
-```
-----
-One-shot command 
+One line (`&&` runs setup only if the install succeeds):
 
 ```sh
 npm install -g context-eng@latest --prefer-online --registry https://registry.npmjs.org &&
 context-eng init
 ```
 
-The `&&` runs setup only if installation succeeds. Restart Claude Code, Codex, Cursor, or OpenCode after setup so they load the memory tools. To enable manual saving as well, see [Save a learning manually](#save-a-learning-manually).
+Or step by step:
+
+1. Install the command globally:
+
+   ```sh
+   npm install -g context-eng@latest
+   ```
+
+2. Set up context-eng:
+
+   ```sh
+   context-eng init
+   ```
+
+</details>
+
+Restart Claude Code, Codex, Cursor, or OpenCode after setup so they load the memory tools. To enable manual saving as well, see [Save a learning manually](#save-a-learning-manually).
 
 A global install matters: `init` then writes the full path to `node` and to the installed `context-eng` into your app configs. Your apps start that exact file, in any folder, with no download and no lookup.
 
