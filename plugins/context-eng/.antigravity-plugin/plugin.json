@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "context-eng",
   "displayName": "context-eng memory",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Local project memory for coding agents: recall past decisions, mistakes, and preferences, and save new ones, through the context-eng MCP server.",
   "suggestedPrompts": [
     "/recall the last decisions about this project",
