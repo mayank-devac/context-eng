@@ -7,7 +7,7 @@
     {
       "name": "context-eng",
       "description": "Local project memory for coding agents: recall past decisions, mistakes, and preferences, and save new ones.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "source": "./plugins/context-eng",
       "category": "productivity"
     }
