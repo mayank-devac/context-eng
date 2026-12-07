@@ -69,6 +69,16 @@ export const GROUPS = [
     ],
   },
   {
+    name: "prompt-reframe skill",
+    part: { region: "prompt-reframe" },
+    files: [
+      "system_prompts/prompt-reframe/claude/SKILL.md",
+      "system_prompts/prompt-reframe/codex/SKILL.md",
+      "system_prompts/prompt-reframe/opencode/prompt-reframe.md",
+      "plugins/context-eng/skills/prompt-reframe/SKILL.md",
+    ],
+  },
+  {
     name: "memory tool contract",
     part: "whole",
     files: ["system_prompts/rules.md", "plugins/context-eng/skills/context-memory/references/rules.md"],

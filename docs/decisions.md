@@ -63,6 +63,7 @@ Why the code is the way it is. Rules for agents live in `CLAUDE.md` / `AGENTS.md
 - **CLI `recall`, MCP `memory_search` and the recall hook share `src/retrieval/retrieval.ts`**, so the Jev gate, the local fallback and the memory-context text cannot drift apart.
 - **`package.json` exposes one executable, `context-eng`.** `recall` is its subcommand; a bare `recall` command is not supported.
 - **Automatic recall fetches memories before every prompt**, and manual prompt-box recall stays available next to it (the user asked for both).
+- **`init --prompt-reframe manual|off` installs the prompt-reframe skill plus a manual `prompt-enhance` hook** (2026-12-07). The hook fires only when a prompt starts with the skill's command and tells the model to return the rewrite, not run it. It is a separate runtime file from its installer so the per-prompt hook loads no SQLite. It needs no `--project`, since it reads only the prompt. OpenCode gets a command instead.
 - **`init --recall manual|automatic|off` manages the prompt hook on its own**, separate from MCP setup. It writes a durable runtime path and keeps unrelated host settings.
 
 ## Files and errors

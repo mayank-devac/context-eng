@@ -1,6 +1,8 @@
 # context-eng plugin
 
-One plugin folder that gives Claude Code, Cursor, Codex, OpenCode, and Antigravity (`agy`) the context-eng memory: the MCP server, the always-on memory instructions, and the `recall`, `postsession`, and `context-memory` skills.
+One plugin folder that gives Claude Code, Cursor, Codex, OpenCode, and Antigravity (`agy`) the context-eng memory: the MCP server, the always-on memory instructions, and the `recall`, `postsession`, `context-memory`, and `prompt-reframe` skills.
+
+The plugin ships `prompt-reframe` as a skill only. For the manual `prompt-enhance` hook (`/prompt-reframe <draft>` returns a rewritten prompt and runs nothing), run `context-eng init --prompt-reframe manual`; see the main README's "Reframe a prompt before you send it".
 
 Use **either** this plugin **or** `context-eng init`'s MCP setup for a given app, not both. Both start a `context-eng` server, so with both you get every memory tool twice.
 
@@ -8,10 +10,10 @@ Use **either** this plugin **or** `context-eng init`'s MCP setup for a given app
 
 | App | Manifest | MCP server | Always-on instructions | Skills / commands |
 |---|---|---|---|---|
-| Claude Code | `.claude-plugin/plugin.json` | `.mcp.json` | `SessionStart` hook (`hooks/hooks.json`) | `/context-eng:recall`, `/context-eng:postsession`, `context-memory` |
-| Codex | `.codex-plugin/plugin.json` | `mcp.json` | `SessionStart` hook (after you trust it in `/hooks`) | `$recall`, `$postsession`, `context-memory` |
+| Claude Code | `.claude-plugin/plugin.json` | `.mcp.json` | `SessionStart` hook (`hooks/hooks.json`) | `/context-eng:recall`, `/context-eng:postsession`, `context-memory`, `/context-eng:prompt-reframe` |
+| Codex | `.codex-plugin/plugin.json` | `mcp.json` | `SessionStart` hook (after you trust it in `/hooks`) | `$recall`, `$postsession`, `context-memory`, `$prompt-reframe` |
 | Cursor | `.cursor-plugin/plugin.json` | inline in the manifest (`npx -y context-eng@latest mcp`) | `rules/context-eng.mdc` (`alwaysApply`) | skills from `skills/` |
-| Antigravity | `.antigravity-plugin/plugin.json` | `mcp_config.json` | `rules/AGENTS.md` | `/recall`, `/postsession`, `/context-memory` |
+| Antigravity | `.antigravity-plugin/plugin.json` | `mcp_config.json` | `rules/AGENTS.md` | `/recall`, `/postsession`, `/context-memory`, `/prompt-reframe` |
 | OpenCode 2.x | `package.json` + `server.js` | added by `opencode/plugin.mjs` | added to each session's system prompt | `/context-eng:recall`, `/context-eng:postsession` |
 
 Every host except Cursor starts the server through `scripts/mcp.mjs`. That launcher uses, in order: `$CONTEXT_ENG_ENTRY`, the global npm install (`npm install -g context-eng`), a `context-eng` command on `PATH`, and finally `npx -y context-eng@latest` run from the temp folder. Cursor does not expand plugin-root variables in MCP config, so it calls `npx` directly.

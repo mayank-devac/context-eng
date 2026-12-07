@@ -6,7 +6,7 @@ There are two ways to install it. Pick **one per app**: both start a `context-en
 
 | Route | Best for | What it sets up |
 |---|---|---|
-| **A. Plugin** | Claude Code, Codex, Cursor, Antigravity (`agy`), OpenCode | MCP server, always-on memory instructions, `recall` / `postsession` / `context-memory` skills. Updates with the plugin. |
+| **A. Plugin** | Claude Code, Codex, Cursor, Antigravity (`agy`), OpenCode | MCP server, always-on memory instructions, `recall` / `postsession` / `context-memory` / `prompt-reframe` skills. Updates with the plugin. |
 | **B. npm + `context-eng init`** | Any of the above when you want the prompt-box hooks (automatic recall), or one setup command for every app | Global CLI, user-level MCP servers, instruction blocks in `AGENTS.md` / `CLAUDE.md`, optional hooks, TypeSafe key in the OS keychain. |
 
 Both need **Node.js 20 or newer**. The optional TypeSafe semantic filter needs the key that `context-eng init` stores; without it, search uses local keyword search.
@@ -233,7 +233,7 @@ Run this from inside your project repository:
 context-eng init
 ```
 
-`init` asks for the TypeSafe key (hidden; press Enter to skip), lets you pick the apps, writes their MCP servers and instruction blocks, and can install the prompt-box `recall` and `postsession` integration. See the README for every file it edits.
+`init` asks for the TypeSafe key (hidden; press Enter to skip), lets you pick the apps, writes their MCP servers and instruction blocks, and can install the prompt-box `recall`, `postsession` and `prompt-enhance` (`prompt-reframe`) integration. See the README for every file it edits.
 
 ### Verify
 

@@ -24,9 +24,9 @@ describe("cli regressions", () => {
 
   it.skipIf(process.platform === "win32")("031d00d: every hook wizard question ends in a space before the answer", async () => {
     const questions: string[] = [];
-    const answers = ["yes", "manual", "no"];
+    const answers = ["yes", "manual", "no", "no"];
     await promptHookSetup({ ask: async (question) => { questions.push(question); return answers.shift() ?? ""; } });
-    expect(questions).toHaveLength(3);
+    expect(questions).toHaveLength(4);
     for (const question of questions) expect(question.endsWith(" ")).toBe(true);
   });
 });

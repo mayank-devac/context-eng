@@ -75,13 +75,16 @@ describe.skipIf(process.platform === "win32")("promptHookSetup", () => {
     expect(messages.join("\n")).toContain("context-eng init to choose your hooks");
   });
 
-  it("collects recall and post-session choices after hook installation is accepted", async () => {
+  it("collects recall, post-session and prompt-enhance choices after hook installation is accepted", async () => {
     const questions: string[] = [];
-    const pending = ["yes", "automatic", "yes"];
+    const pending = ["yes", "automatic", "yes", "y"];
     const result = await promptHookSetup({ ask: async (question) => { questions.push(question); return pending.shift()!; } });
-    expect(questions.at(-1)).toContain("manual postsession");
-    expect(questions.at(-1)).toContain("$postsession");
-    expect(result).toEqual({ recall: "automatic", postsession: true });
+    expect(questions.at(-2)).toContain("manual postsession");
+    expect(questions.at(-2)).toContain("$postsession");
+    // The hook is offered by name with its description, so the user knows what it does before saying yes.
+    expect(questions.at(-1)).toContain("prompt-enhance hook");
+    expect(questions.at(-1)).toContain("/prompt-reframe");
+    expect(result).toEqual({ recall: "automatic", postsession: true, promptReframe: true });
   });
 
   it("does not configure hooks when installation is declined", async () => {

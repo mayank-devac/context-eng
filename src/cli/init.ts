@@ -13,6 +13,8 @@ import {
 } from "../hosts/hook-install.js";
 import { installOpencodeCommand } from "../hosts/opencode.js";
 import { installPostsessionHook } from "../hosts/postsession.js";
+import { PROMPT_ENHANCE_HOOK } from "../hosts/prompt-enhance.js";
+import { installPromptReframe } from "../hosts/prompt-reframe.js";
 import type { RecallMode } from "../hosts/recall-hook.js";
 import {
   detectHosts,
@@ -41,7 +43,7 @@ const YES = /^y(?:es)?$/i;
 /**
  * How init may talk to the user: `ask` (a terminal, no --yes), `yes` (--yes: take the defaults,
  * still on a terminal or not), or `headless` (no terminal, no --yes). Plain `init` changes no global
- * file when headless; `init --recall` / `--postsession` were asked for explicitly, so they still
+ * file when headless; `init --recall` / `--postsession` / `--prompt-reframe` were asked for explicitly, so they still
  * install into every detected host, as with `yes`.
  */
 type InitMode = "ask" | "yes" | "headless";
@@ -147,6 +149,7 @@ async function confirmServerReplacement(id: HostId, file: string): Promise<boole
 export interface HookWizardAnswers {
   recall: RecallMode;
   postsession: boolean;
+  promptReframe: boolean;
 }
 
 const RECALL_ANSWERS: Record<string, RecallMode> = {
@@ -179,7 +182,10 @@ export async function promptHookSetup(
     }
     // 031d00d: the question ends in a space so the answer is not glued to it.
     const postsession = await ask("Install manual postsession saving ($postsession in Codex, /postsession in Claude or OpenCode)? [y/N] ");
-    return { recall, postsession: YES.test(postsession.trim()) };
+    const promptReframe = await ask(
+      `Install the ${PROMPT_ENHANCE_HOOK.name} hook and prompt-reframe skill? ${PROMPT_ENHANCE_HOOK.description} [y/N] `,
+    );
+    return { recall, postsession: YES.test(postsession.trim()), promptReframe: YES.test(promptReframe.trim()) };
   } finally {
     prompt?.close();
   }
@@ -196,13 +202,14 @@ async function runHookWizard(command: InitCommand, hits: readonly HostHit[]): Pr
   const base = { name: "init-hooks", hosts, scope: "global", project: command.project, local: false, yes: false, notices: [] } as const;
   await runInitHooks({ ...base, setup: { kind: "recall", mode: answers.recall } });
   await runInitHooks({ ...base, setup: { kind: "postsession", enabled: answers.postsession } });
+  await runInitHooks({ ...base, setup: { kind: "prompt-reframe", enabled: answers.promptReframe } });
 }
 
 function setupHosts(ids: readonly HostId[]): SetupHost[] {
   return ids.filter((id): id is SetupHost => (SETUP_HOSTS as readonly HostId[]).includes(id));
 }
 
-// ── init --recall / --postsession ───────────────────────────────────────────
+// ── init --recall / --postsession / --prompt-reframe ───────────────────────
 
 /** True for hosts that take shell prompt hooks (Claude Code, Codex), read from HOST_SPECS. */
 function hasPromptHooks(id: SetupHost): id is RecallHarness {
@@ -229,12 +236,29 @@ export async function runInitHooks(command: InitHooksCommand): Promise<void> {
   // Each host's install rolls back its own files, so a failure leaves the other hosts' changes in place.
   if (outcomes.some((outcome) => outcome.status === "failed")) process.exitCode = 1;
   if (!enabled || outcomes.every((outcome) => outcome.status === "failed")) return;
-  console.log(setup.kind === "recall"
-    ? "Restart the selected host. In Codex, review and trust the hook using /hooks."
-    : "Restart the selected host to load the postsession skill or command and reload any removed Stop hook.");
-  console.log(setup.kind === "recall"
-    ? "Manual recall: /recall <topic> in Claude or OpenCode, or $recall <topic> in Codex."
-    : "Manual saving: $postsession in Codex or /postsession in Claude or OpenCode. Requires connected, permitted memory tools; Saved is reported only after confirmed creation/promotion.");
+  for (const line of nextSteps(setup)) console.log(line);
+}
+
+function nextSteps(setup: HookSetup): [string, string] {
+  switch (setup.kind) {
+    case "recall":
+      return [
+        "Restart the selected host. In Codex, review and trust the hook using /hooks.",
+        "Manual recall: /recall <topic> in Claude or OpenCode, or $recall <topic> in Codex.",
+      ];
+    case "postsession":
+      return [
+        "Restart the selected host to load the postsession skill or command and reload any removed Stop hook.",
+        "Manual saving: $postsession in Codex or /postsession in Claude or OpenCode. Requires connected, permitted memory tools; Saved is reported only after confirmed creation/promotion.",
+      ];
+    case "prompt-reframe":
+      return [
+        "Restart the selected host. In Codex, review and trust the hook using /hooks.",
+        `${PROMPT_ENHANCE_HOOK.name}: ${PROMPT_ENHANCE_HOOK.description}`,
+      ];
+    default:
+      return assertNever(setup);
+  }
 }
 
 async function installedSetupHosts(home: string, yes: boolean): Promise<SetupHost[]> {
@@ -286,12 +310,16 @@ function installPromptHook(
       return installRecallHooks({ ...where, harness, mode: setup.mode, ...(local ? { local } : {}) });
     case "postsession":
       return installPostsessionHook({ ...where, harness, enabled: setup.enabled });
+    case "prompt-reframe":
+      return installPromptReframe({ ...where, harness, enabled: setup.enabled });
+    default:
+      return assertNever(setup);
   }
 }
 
-/** What the host ends up with. OpenCode commands and postsession are always manual. */
+/** What the host ends up with. OpenCode commands, postsession and prompt-reframe are always manual. */
 function modeLabel(id: SetupHost, setup: HookSetup): string {
-  if (setup.kind === "postsession") return setup.enabled ? "manual" : "off";
+  if (setup.kind !== "recall") return setup.enabled ? "manual" : "off";
   if (setup.mode === "off") return "off";
   return hasPromptHooks(id) ? setup.mode : "manual";
 }

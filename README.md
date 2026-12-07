@@ -383,6 +383,33 @@ npm run lint
 
 These checks cover installation, migration, rollback, legacy compatibility and instruction/metadata contracts. A real Codex/Claude create → promote → independent retrieval flow still requires the isolated live-host check described above; unit tests cannot prove model judgement or tool execution.
 
+## Reframe a prompt before you send it
+
+`prompt-reframe` is a skill that rewrites a rough prompt using expert terms. It adds a `Goal: … Done when: …` line you can check, and asks up to three questions first when the prompt is unclear. The **`prompt-enhance`** hook makes it a manual step: start a prompt with the skill's command and you get the rewritten prompt back. Nothing in your draft is run. Every other prompt passes through unchanged.
+
+| Host | Type this | What `init` installs |
+|---|---|---|
+| Claude Code | `/prompt-reframe <rough prompt>` | `prompt-enhance` `UserPromptSubmit` hook + `.claude/skills/prompt-reframe/SKILL.md` |
+| Codex | `$prompt-reframe <rough prompt>` | `prompt-enhance` `UserPromptSubmit` hook + `.agents/skills/prompt-reframe/` (trust the hook in `/hooks`) |
+| OpenCode | `/prompt-reframe <rough prompt>` | `prompt-reframe.md` command (OpenCode has no prompt hook) |
+
+Install it for every detected host, or name one host:
+
+```bash
+context-eng init --prompt-reframe manual
+```
+
+```bash
+context-eng init --prompt-reframe manual --harness claude --scope project --project /path/to/repo
+```
+
+Restart the host afterwards. The interactive `context-eng init` wizard also offers it, by name and with a one-line description. Remove it with `--prompt-reframe off` and the same host, scope and project flags.
+
+- **Ownership.** Setup never overwrites a `prompt-reframe` skill or command that context-eng did not write. If you have your own copy, move it aside first, or keep using it without the hook.
+- **One scope per host.** Setup refuses to install the hook in a scope when the other scope already has it, because the draft would then be reframed twice.
+- **Plugin users** already have the skill, as `/context-eng:prompt-reframe` (the hook also recognizes that spelling once it is installed with `init`).
+- **No data leaves your machine.** The hook reads only the prompt you typed. It makes no network calls and keeps no files.
+
 ## Recall memories from a terminal
 
 Use `recall` before starting work in any agent. Enter the task you are about to give it, review the printed memories, and paste the useful context into your prompt. This command calls the memory engine directly; an agent does not need to choose an MCP tool.
@@ -560,7 +587,7 @@ Category names are Unicode-normalized and case-insensitive for lookup. Safe slug
 
 ## Plugin
 
-[`plugins/context-eng/`](plugins/context-eng/README.md) is one plugin folder for Claude Code, Codex, Cursor, Antigravity, and OpenCode. It ships the MCP server (through `scripts/mcp.mjs`, which prefers your global install and falls back to `npx`), the always-on memory instructions, and the `recall`, `postsession`, and `context-memory` skills. The repo root holds its marketplaces: `.claude-plugin/marketplace.json` (Claude Code), `.agents/plugins/marketplace.json` (Codex), and `.cursor-plugin/marketplace.json` (Cursor).
+[`plugins/context-eng/`](plugins/context-eng/README.md) is one plugin folder for Claude Code, Codex, Cursor, Antigravity, and OpenCode. It ships the MCP server (through `scripts/mcp.mjs`, which prefers your global install and falls back to `npx`), the always-on memory instructions, and the `recall`, `postsession`, `context-memory`, and `prompt-reframe` skills. The repo root holds its marketplaces: `.claude-plugin/marketplace.json` (Claude Code), `.agents/plugins/marketplace.json` (Codex), and `.cursor-plugin/marketplace.json` (Cursor).
 
 Use the plugin **or** `context-eng init`'s MCP setup for an app, not both, or the agent sees every memory tool twice. Install steps: [INSTALL.md](INSTALL.md).
 
@@ -580,6 +607,7 @@ The same prompt text lives in several files, one per host. `scripts/sync-prompts
 | Recall (`<!-- sync:recall-intro -->`, `<!-- sync:recall-show -->` regions) | `system_prompts/recall/{claude,codex}/SKILL.md`, `system_prompts/recall/opencode/recall.md`, the plugin's, `.agents/` and `.claude/` recall skills |
 | Postsession instructions | `system_prompts/postsession.md` and the `<!-- sync:postsession -->` region of the plugin's, `.agents/` and `.claude/` postsession skills |
 | Postsession host templates | the bodies of `system_prompts/postsession/{claude,codex,opencode}/` |
+| Prompt-reframe skill (`<!-- sync:prompt-reframe -->` region) | `system_prompts/prompt-reframe/{claude,codex}/SKILL.md`, `system_prompts/prompt-reframe/opencode/prompt-reframe.md`, the plugin's `skills/prompt-reframe/SKILL.md` |
 | Memory tool contract | `system_prompts/rules.md` and the plugin's `skills/context-memory/references/rules.md` |
 | Memory skill | `.agent/SKILL.md` and the plugin's `skills/context-memory/SKILL.md` |
 

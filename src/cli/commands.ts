@@ -18,11 +18,13 @@ export const USAGE = `Usage:
   context-eng init [--project <path>] [--yes]
   context-eng init --recall manual|automatic|off [--harness claude|codex|opencode] [--scope global|project] [--project <path>] [--local] [--yes]
   context-eng init --postsession manual|off [--harness claude|codex|opencode] [--scope global|project] [--project <path>] [--yes]
+  context-eng init --prompt-reframe manual|off [--harness claude|codex|opencode] [--scope global|project] [--project <path>] [--yes]
   context-eng init --codex-only
   context-eng init --opencode-only
   context-eng init --cursor-only [--scope global|project|both] [--project <path>]
   context-eng init --claude-only [--scope global|project|both] [--project <path>]
   context-eng hook --harness claude|codex --mode manual|automatic [--project <path>] [--local]
+  context-eng prompt-enhance --harness claude|codex
 `;
 
 /** Every flag of every command. Which command accepts which is in ACCEPTS. */
@@ -34,12 +36,14 @@ const FLAGS = {
   local: { type: "boolean" },
   recall: { type: "string" },
   postsession: { type: "string" },
+  "prompt-reframe": { type: "string" },
   harness: { type: "string" },
   mode: { type: "string" },
   yes: { type: "boolean" },
   help: { type: "boolean", short: "h" },
   "context-eng-recall": { type: "boolean" },
   "context-eng-postsession": { type: "boolean" },
+  "context-eng-prompt-enhance": { type: "boolean" },
   "claude-only": { type: "boolean" },
   "codex-only": { type: "boolean" },
   "cursor-only": { type: "boolean" },
@@ -48,8 +52,10 @@ const FLAGS = {
 type Flag = Exclude<keyof typeof FLAGS, "help">;
 type Values = ReturnType<typeof parseArgs<{ options: typeof FLAGS; allowPositionals: true }>>["values"];
 
-/** `init` has four forms, picked by --recall, --postsession, or a --<host>-only flag. */
-type Form = "mcp" | "doctor" | "recall" | "hook" | "postsession" | "init" | "init --recall" | "init --postsession" | "init --<host>-only";
+/** `init` has five forms, picked by --recall, --postsession, --prompt-reframe, or a --<host>-only flag. */
+type Form =
+  | "mcp" | "doctor" | "recall" | "hook" | "postsession" | "prompt-enhance"
+  | "init" | "init --recall" | "init --postsession" | "init --prompt-reframe" | "init --<host>-only";
 
 const HOOK_HOST_FLAGS = ["claude-only", "codex-only", "opencode-only"] as const satisfies readonly Flag[];
 const POINTER_HOST_FLAGS = ["codex-only", "opencode-only", "cursor-only", "claude-only"] as const satisfies readonly Flag[];
@@ -61,29 +67,40 @@ const ACCEPTS: Record<Form, readonly Flag[]> = {
   recall: ["query", "project", "scope", "limit", "local"],
   hook: ["harness", "mode", "project", "local", "context-eng-recall"],
   postsession: ["harness", "project", "context-eng-postsession"],
+  "prompt-enhance": ["harness", "context-eng-prompt-enhance"],
   init: ["project", "yes"],
   "init --recall": ["recall", "harness", "scope", "project", "local", "yes", ...HOOK_HOST_FLAGS],
   "init --postsession": ["postsession", "harness", "scope", "project", "yes", ...HOOK_HOST_FLAGS],
+  "init --prompt-reframe": ["prompt-reframe", "harness", "scope", "project", "yes", ...HOOK_HOST_FLAGS],
   "init --<host>-only": ["scope", "project", ...POINTER_HOST_FLAGS],
 };
 
 const HOOK_HOSTS_ONLY = "This integration supports Claude Code, Codex, and OpenCode; select one with --harness";
 
 /** Refusals that need more than "does not accept": what to do instead. */
-const HOOK_FLAGS_NEED_HOOK_SETUP = "Hook configuration flags require init --recall or init --postsession";
+const HOOK_FLAGS_NEED_HOOK_SETUP = "Hook configuration flags require init --recall, --postsession, or --prompt-reframe";
+const ONE_SETUP_AT_A_TIME = "Configure recall, postsession, and prompt-reframe separately";
 const REFUSAL_HINTS: Partial<Record<Form, Partial<Record<Flag, string>>>> = {
   init: { harness: HOOK_FLAGS_NEED_HOOK_SETUP },
   "init --<host>-only": { harness: HOOK_FLAGS_NEED_HOOK_SETUP },
-  "init --recall": { postsession: "Configure recall and postsession separately", "cursor-only": HOOK_HOSTS_ONLY },
+  "init --recall": { postsession: ONE_SETUP_AT_A_TIME, "prompt-reframe": ONE_SETUP_AT_A_TIME, "cursor-only": HOOK_HOSTS_ONLY },
   "init --postsession": {
+    "prompt-reframe": ONE_SETUP_AT_A_TIME,
     local: "postsession uses the harness model; --local only applies to recall",
+    "cursor-only": HOOK_HOSTS_ONLY,
+  },
+  "init --prompt-reframe": {
+    local: "prompt-reframe uses the harness model; --local only applies to recall",
     "cursor-only": HOOK_HOSTS_ONLY,
   },
 };
 
 export type PointerHost = HostId;
 const RECALL_MODES = ["manual", "automatic", "off"] as const satisfies readonly RecallMode[];
-export type HookSetup = { kind: "recall"; mode: RecallMode } | { kind: "postsession"; enabled: boolean };
+export type HookSetup =
+  | { kind: "recall"; mode: RecallMode }
+  | { kind: "postsession"; enabled: boolean }
+  | { kind: "prompt-reframe"; enabled: boolean };
 
 /** One parsed command line. Every field is validated; handlers never see raw flags. */
 export type Command =
@@ -93,6 +110,7 @@ export type Command =
   | { name: "recall"; query: string; project: string | undefined; scope: ScopeChoice; limit: number; local: boolean }
   | { name: "hook"; harness: RecallHarness; mode: RecallMode; project: string | undefined; local: boolean }
   | { name: "postsession" }
+  | { name: "prompt-enhance"; harness: RecallHarness }
   | { name: "init"; project: string | undefined; yes: boolean }
   | {
     name: "init-hooks";
@@ -134,10 +152,12 @@ function formOf(command: string, values: Values): Form {
     case "recall":
     case "hook":
     case "postsession":
+    case "prompt-enhance":
       return command;
     case "init":
       if (values.recall !== undefined) return "init --recall";
       if (values.postsession !== undefined) return "init --postsession";
+      if (values["prompt-reframe"] !== undefined) return "init --prompt-reframe";
       if (POINTER_HOST_FLAGS.some((flag) => values[flag])) return "init --<host>-only";
       return "init";
     default:
@@ -179,10 +199,16 @@ function build(form: Form, values: Values): Command {
     case "postsession":
       recallHarness(required(values.harness, "postsession requires --harness claude or codex"));
       return { name: "postsession" };
+    case "prompt-enhance":
+      return {
+        name: "prompt-enhance",
+        harness: recallHarness(required(values.harness, "prompt-enhance requires --harness claude or codex")),
+      };
     case "init":
       return { name: "init", project: values.project, yes: values.yes === true };
     case "init --recall":
     case "init --postsession":
+    case "init --prompt-reframe":
       return initHooks(values);
     case "init --<host>-only":
       return initPointers(values);
@@ -200,9 +226,7 @@ function initPointers(values: Values): Command {
 }
 
 function initHooks(values: Values): Command {
-  const setup: HookSetup = values.recall !== undefined
-    ? { kind: "recall", mode: recallMode(values.recall) }
-    : { kind: "postsession", enabled: postsessionEnabled(values.postsession ?? "") };
+  const setup = hookSetup(values);
   const notices = values.postsession === "on"
     ? ["--postsession on is deprecated; installing manual postsession. Use --postsession manual."]
     : [];
@@ -213,6 +237,15 @@ function initHooks(values: Values): Command {
     throw new Error("OpenCode has no prompt hook, so its recall is manual only. Use --recall manual for --harness opencode.");
   }
   return { name: "init-hooks", setup, hosts, scope, project: values.project, local: values.local === true, yes: values.yes === true, notices };
+}
+
+function hookSetup(values: Values): HookSetup {
+  if (values.recall !== undefined) return { kind: "recall", mode: recallMode(values.recall) };
+  if (values["prompt-reframe"] !== undefined) {
+    const mode = oneOf(values["prompt-reframe"], ["manual", "off"], "prompt-reframe must be manual or off");
+    return { kind: "prompt-reframe", enabled: mode === "manual" };
+  }
+  return { kind: "postsession", enabled: postsessionEnabled(values.postsession ?? "") };
 }
 
 function hookHosts(values: Values): SetupHost[] | undefined {

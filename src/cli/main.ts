@@ -2,7 +2,7 @@
 import { assertNever } from "../lib/errors.js";
 import { parseCommand, UsageError, USAGE, type Command } from "./commands.js";
 
-// Each command loads only its own modules: the recall hook runs on every prompt and the legacy
+// Each command loads only its own modules: the recall and prompt-enhance hooks run on every prompt and the legacy
 // postsession hook only prints "{}", so neither should pay for the MCP SDK, zod or the installers.
 
 function usage(exitCode: 0 | 1): never {
@@ -31,6 +31,11 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       await runHook(command);
       // A timed-out keychain read can still hold a native worker; exit so the host is not kept waiting.
       return process.exit(0);
+    case "prompt-enhance": {
+      const { runPromptEnhanceHook } = await import("../hosts/prompt-enhance.js");
+      await runPromptEnhanceHook(command.harness);
+      return process.exit(0);
+    }
     case "postsession": {
       const { runPostsessionHook } = await import("../hosts/postsession.js");
       return runPostsessionHook();

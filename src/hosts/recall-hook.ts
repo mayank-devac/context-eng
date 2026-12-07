@@ -7,6 +7,7 @@ import { contextHome, layoutFor, resolveProjectPath } from "../memory/paths.js";
 import { approxTokens } from "../memory/tokens.js";
 import { memoryProvenance, retrieveMemories } from "../retrieval/retrieval.js";
 import { loadTypeSafeEvaluator, type RelevanceEvaluator } from "../retrieval/typesafe.js";
+import { readHookInput } from "./hook-input.js";
 import type { RecallHarness } from "./specs.js";
 
 export type RecallMode = "manual" | "automatic" | "off";
@@ -14,7 +15,6 @@ export const HOOK_TIMEOUT_SECONDS = 5;
 const RELEVANCE_TIMEOUT_MS = 1500;
 const KEYCHAIN_TIMEOUT_MS = 500;
 const MIN_AUTOMATIC_WORDS = 2;
-const MAX_INPUT_BYTES = 1024 * 1024;
 /** Invariant: the context a hook injects stays at or under this many tokens. */
 export const MAX_CONTEXT_TOKENS = 1800;
 const TRUNCATED_SUFFIX = " …[truncated]";
@@ -190,18 +190,6 @@ async function recallMemories(query: string, projectPath: string, options: Recal
   } finally {
     engine.close();
   }
-}
-
-export async function readHookInput(): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of process.stdin) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
-    bytes += buffer.length;
-    if (bytes > MAX_INPUT_BYTES) throw new Error("hook input exceeds 1 MiB");
-    chunks.push(buffer);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
 }
 
 export async function runRecallHook(options: RecallHookOptions): Promise<void> {
