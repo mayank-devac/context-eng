@@ -118,11 +118,16 @@ describe("prompt hooks: skill commands", () => {
   // The bug class behind the counterexample below: one hook acting on a prompt that invokes another skill.
   // Every invocation form, every skill name (ours or not), every host, every mode, and any text after it.
   const skillName = fc.stringMatching(/^[a-z][a-z-]{0,20}$/);
-  const invoke = (host: RecallHarness, name: string, form: "command" | "link", rest: string) =>
-    `${form === "link" && host === "codex" ? `[$${name}](/s/${name}/SKILL.md)` : `${host === "claude" ? "/" : "$"}${name}`} ${rest}`;
+  // Codex may send a selected skill as `[$skill](path)` or `[skill](path)`; Claude has only `/skill`.
+  type Form = "command" | "link" | "bare-link";
+  const forms = fc.constantFrom<Form>("command", "link", "bare-link");
+  const invoke = (host: RecallHarness, name: string, form: Form, rest: string) => {
+    if (host === "claude" || form === "command") return `${host === "claude" ? "/" : "$"}${name} ${rest}`;
+    return `[${form === "link" ? "$" : ""}${name}](/s/${name}/SKILL.md) ${rest}`;
+  };
 
   it("no prompt hook acts on a prompt that invokes a different skill, in any form, host or mode", () => {
-    fc.assert(fc.property(harness, skillName, fc.constantFrom<"command" | "link">("command", "link"), fc.string(),
+    fc.assert(fc.property(harness, skillName, forms, fc.string(),
       fc.constantFrom<RecallMode>("manual", "automatic"), (host, name, form, rest, mode) => {
         const raw = event(invoke(host, name, form, rest));
         if (name !== "recall") expect(planRecall(raw, host, mode)).toEqual({ kind: "skip" });
@@ -131,7 +136,7 @@ describe("prompt hooks: skill commands", () => {
   });
 
   it("each prompt hook acts on its own skill's invocation, in every form", () => {
-    fc.assert(fc.property(harness, skill, fc.constantFrom<"command" | "link">("command", "link"), fc.string(), (host, name, form, rest) => {
+    fc.assert(fc.property(harness, skill, forms, fc.string(), (host, name, form, rest) => {
       const raw = event(invoke(host, name, form, rest));
       const plan = name === "recall" ? planRecall(raw, host, "manual") : planPromptEnhance(raw, host);
       expect(plan.kind).not.toBe("skip");
@@ -143,6 +148,11 @@ describe("prompt hooks: skill commands", () => {
       const raw = event(`[$${name}](/home/u/.agents/skills/${name}/SKILL.md) make search feel faster`);
       expect(planRecall(raw, "codex", "automatic")).toEqual({ kind: "skip" });
     }
+  });
+
+  it("counterexample: automatic recall still searched memory for the link without its `$`: `[skill](path)`", () => {
+    expect(planRecall(event("[a](/s/a/SKILL.md) !"), "codex", "automatic")).toEqual({ kind: "skip" });
+    expect(planRecall(event("[prompt-reframe](/s/SKILL.md) fix my login page"), "codex", "automatic")).toEqual({ kind: "skip" });
   });
 });
 

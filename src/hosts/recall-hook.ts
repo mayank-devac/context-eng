@@ -60,9 +60,12 @@ export function planRecall(raw: unknown, harness: RecallHarness, mode: RecallMod
   return { kind: "skip" };
 }
 
-/** Skip host commands (/compact, $skill, Codex's `[$skill](path)` link) and one-word replies (ok, yes) that cannot steer retrieval. */
+/** A host command (/compact, $skill) or Codex's skill link, with or without its `$`: `[$skill](path)`, `[skill](path)`. */
+const HOST_COMMAND = /^(?:[/$]|\[\$?[^\]\s]+\]\()/;
+
+/** Skip host commands and one-word replies (ok, yes) that cannot steer retrieval. */
 function worthAutomaticRecall(text: string): boolean {
-  if (!text || text.startsWith("/") || text.startsWith("$") || text.startsWith("[$")) return false;
+  if (!text || HOST_COMMAND.test(text)) return false;
   return text.split(/\s+/).length >= MIN_AUTOMATIC_WORDS;
 }
 
