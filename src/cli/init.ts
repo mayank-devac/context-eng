@@ -181,14 +181,36 @@ export async function promptHookSetup(
       if (recall === undefined) log("Choose manual, automatic, or off.");
     }
     // 031d00d: the question ends in a space so the answer is not glued to it.
-    const postsession = await ask("Install manual postsession saving ($postsession in Codex, /postsession in Claude or OpenCode)? [y/N] ");
-    const promptReframe = await ask(
-      `Install the ${PROMPT_ENHANCE_HOOK.name} hook and prompt-reframe skill? ${PROMPT_ENHANCE_HOOK.description} [y/N] `,
-    );
+    const postsession = await ask(`${setupTable(POSTSESSION_ROWS)}\nInstall it? [y/N] `);
+    const promptReframe = await ask(`${setupTable(PROMPT_REFRAME_ROWS)}\nInstall it? [y/N] `);
     return { recall, postsession: YES.test(postsession.trim()), promptReframe: YES.test(promptReframe.trim()) };
   } finally {
     prompt?.close();
   }
+}
+
+type TableRow = [label: string, text: string];
+
+const POSTSESSION_ROWS: TableRow[] = [
+  ["Installs", "manual postsession saving"],
+  ["Command", " /postsession "],
+  ["Does", "Saves lessons from the session to memory"],
+  ["Runs it?", "Only when you type the command"],
+];
+
+const PROMPT_REFRAME_ROWS: TableRow[] = [
+  ["Installs", `${PROMPT_ENHANCE_HOOK.name} hook + prompt-reframe skill`],
+  ["Command", "/prompt-reframe ($prompt-reframe in Codex)"],
+  ["Does", "Rewrites your prompt: expert terms, checkable goal"],
+  ["Runs it?", "No, it only shows you the rewrite"],
+];
+
+function setupTable(rows: readonly TableRow[]): string {
+  const left = Math.max(...rows.map(([label]) => label.length));
+  const right = Math.max(...rows.map(([, text]) => text.length));
+  const rule = (start: string, middle: string, end: string) => `${start}${"─".repeat(left + 2)}${middle}${"─".repeat(right + 2)}${end}`;
+  const body = rows.map(([label, text]) => `│ ${label.padEnd(left)} │ ${text.padEnd(right)} │`);
+  return [rule("┌", "┬", "┐"), ...body, rule("└", "┴", "┘")].join("\n");
 }
 
 async function runHookWizard(command: InitCommand, hits: readonly HostHit[]): Promise<void> {
