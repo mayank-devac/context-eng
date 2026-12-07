@@ -407,7 +407,7 @@ Restart the host afterwards. The interactive `context-eng init` wizard also offe
 
 - **Ownership.** Setup never overwrites a `prompt-reframe` skill or command that context-eng did not write. If you have your own copy, move it aside first, or keep using it without the hook.
 - **One scope per host.** Setup refuses to install the hook in a scope when the other scope already has it, because the draft would then be reframed twice.
-- **Plugin users** already have the skill, as `/context-eng:prompt-reframe` (the hook also recognizes that spelling once it is installed with `init`).
+- **Plugin users** already have the skill as `/context-eng:prompt-reframe`. The hook answers only to `/prompt-reframe`, which `init` installs.
 - **No data leaves your machine.** The hook reads only the prompt you typed. It makes no network calls and keeps no files.
 
 ## Recall memories from a terminal

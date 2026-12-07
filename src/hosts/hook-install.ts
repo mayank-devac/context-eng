@@ -1,11 +1,12 @@
 import path from "node:path";
-import { RECALL_OWNER, RECALL_OWNER_FLAG } from "../constants/strings.js";
+import { PROMPT_ENHANCE_OWNER_FLAG, PROMPT_REFRAME_OWNER, RECALL_OWNER, RECALL_OWNER_FLAG } from "../constants/strings.js";
 import { errorMessage } from "../lib/errors.js";
 import { isFile, readOptional } from "../lib/fs.js";
 import { type JsonObject, parseJsonObject, plainObject, toJson } from "../lib/json-config.js";
 import { packageRoot, readPrompt } from "../lib/package-root.js";
 import { resolveProjectPath } from "../memory/paths.js";
 import { installOwnedFiles, type ScopeOptions, scopeBase } from "./owned-files.js";
+import type { HookSkill } from "./prompt-event.js";
 import { HOOK_TIMEOUT_SECONDS, type RecallMode } from "./recall-hook.js";
 import { HOST_SPECS, type RecallHarness } from "./specs.js";
 
@@ -13,7 +14,9 @@ import { HOST_SPECS, type RecallHarness } from "./specs.js";
 // The hook-config helpers are shared with postsession, which only removes a legacy Stop hook.
 
 export interface HookRuntime { nodePath: string; entryPath: string; loader?: string }
-export type HarnessScope = ScopeOptions & { harness: RecallHarness };
+type HarnessScope = ScopeOptions & { harness: RecallHarness };
+/** `runtime` is a test seam; installs use the running node and entry file. */
+export interface PromptHookInstallOptions extends HarnessScope { enabled: boolean; runtime?: HookRuntime }
 export interface RecallInstallOptions extends HarnessScope { mode: RecallMode; local?: boolean; runtime?: HookRuntime }
 type HookEvent = "UserPromptSubmit" | "Stop";
 
@@ -98,19 +101,10 @@ export function validateDurableRuntime(runtime: HookRuntime): void {
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
 /** The hook's shell command: every word single-quoted, then the bare owner flag that marks it as ours. */
-export function hookCommand(runtime: HookRuntime | undefined, args: readonly string[], ownerFlag: string): string {
-  const resolved = runtime ?? currentHookRuntime();
-  validateHookRuntime(resolved);
-  const words = [resolved.nodePath, ...(resolved.loader ? ["--import", resolved.loader] : []), resolved.entryPath, ...args];
+function hookCommand(runtime: HookRuntime, args: readonly string[], ownerFlag: string): string {
+  validateHookRuntime(runtime);
+  const words = [runtime.nodePath, ...(runtime.loader ? ["--import", runtime.loader] : []), runtime.entryPath, ...args];
   return `${words.map(shellQuote).join(" ")} ${ownerFlag}`;
-}
-
-export function recallHookCommand(options: RecallInstallOptions): string {
-  return hookCommand(options.runtime, [
-    "hook", "--harness", options.harness, "--mode", options.mode,
-    ...(options.scope === "project" ? ["--project", resolveProjectPath(options.projectPath)] : []),
-    ...(options.local ? ["--local"] : []),
-  ], RECALL_OWNER_FLAG);
 }
 
 export function hookConfigPath(options: HarnessScope): string {
@@ -127,20 +121,61 @@ export function skillFiles(harness: RecallHarness, base: string, skill: string, 
   }));
 }
 
+/** One prompt hook and the skill the user types to trigger it. */
+interface PromptHookSpec {
+  skill: HookSkill;
+  owner: string;
+  ownerFlag: string;
+  /** Names the install in errors, e.g. "Recall hook". */
+  label: string;
+  /** The hook's CLI words after the entry file. */
+  args: readonly string[];
+}
+
+const recallSpec = (options: RecallInstallOptions): PromptHookSpec => ({
+  skill: "recall", owner: RECALL_OWNER, ownerFlag: RECALL_OWNER_FLAG, label: "Recall hook",
+  args: [
+    "hook", "--harness", options.harness, "--mode", options.mode,
+    ...(options.scope === "project" ? ["--project", resolveProjectPath(options.projectPath)] : []),
+    ...(options.local ? ["--local"] : []),
+  ],
+});
+
+// The prompt-enhance hook reads only the prompt, so both scopes run the same command, with no --project.
+const promptReframeSpec = (harness: RecallHarness): PromptHookSpec => ({
+  skill: "prompt-reframe", owner: PROMPT_REFRAME_OWNER, ownerFlag: PROMPT_ENHANCE_OWNER_FLAG, label: "Prompt-enhance hook",
+  args: ["prompt-enhance", "--harness", harness],
+});
+
+export function recallHookCommand(options: RecallInstallOptions): string {
+  const spec = recallSpec(options);
+  return hookCommand(options.runtime ?? currentHookRuntime(), spec.args, spec.ownerFlag);
+}
+
 export function installRecallHooks(options: RecallInstallOptions): string[] {
-  const base = scopeBase(options, "recall");
+  return installPromptHook({ ...options, enabled: options.mode !== "off" }, recallSpec(options));
+}
+
+/** The prompt-reframe skill plus its manual prompt-enhance hook (src/hosts/prompt-enhance.ts). */
+export function installPromptReframe(options: PromptHookInstallOptions): string[] {
+  return installPromptHook(options, promptReframeSpec(options.harness));
+}
+
+/** Installs (or with enabled false, removes) a skill and its one owned UserPromptSubmit handler; other handlers stay. */
+function installPromptHook(options: PromptHookInstallOptions, spec: PromptHookSpec): string[] {
+  const base = scopeBase(options, spec.skill);
   const config = hookConfigPath(options);
   const existing = readOptional(config);
-  const active = options.mode !== "off";
-  const command = active ? recallHookCommand(options) : undefined;
-  // Turning recall off never creates or reformats a config that has no recall hook.
-  const next = active || hasCommandHook(existing, "UserPromptSubmit", RECALL_OWNER_FLAG)
-    ? mergeCommandHookConfig(existing, command, "UserPromptSubmit", RECALL_OWNER_FLAG)
+  // Built before any write: building the command validates the runtime.
+  const command = options.enabled ? hookCommand(options.runtime ?? currentHookRuntime(), spec.args, spec.ownerFlag) : undefined;
+  // Disabling never creates or reformats a config that holds no handler of ours.
+  const next = options.enabled || hasCommandHook(existing, "UserPromptSubmit", spec.ownerFlag)
+    ? mergeCommandHookConfig(existing, command, "UserPromptSubmit", spec.ownerFlag)
     : undefined;
-  if (active) refuseDuplicateHook(options, config, RECALL_OWNER_FLAG, "Recall", "duplicate retrieval");
+  if (options.enabled) refuseDuplicateHook(options, config, spec);
   return installOwnedFiles({
-    enabled: active, owner: RECALL_OWNER, what: "recall skill", label: "Recall hook",
-    files: skillFiles(options.harness, base, "recall", (template) => template),
+    enabled: options.enabled, owner: spec.owner, what: `${spec.skill} skill`, label: spec.label,
+    files: skillFiles(options.harness, base, spec.skill, (template) => template),
     config: next !== undefined && next !== existing ? { file: config, content: next } : undefined,
   }, options.fileOps);
 }
@@ -148,14 +183,14 @@ export function installRecallHooks(options: RecallInstallOptions): string[] {
 /** One spelling per file (symlinks resolved), so a project that is the home folder is not its own duplicate. */
 const canonical = (file: string) => path.join(resolveProjectPath(path.dirname(file)), path.basename(file));
 
-/** Two installed copies of one hook would run twice per prompt, so the other scope (and any file the host also loads) must be free. */
-export function refuseDuplicateHook(options: HarnessScope, config: string, ownerFlag: string, label: string, effect: string): void {
+/** Two copies of one hook would run twice per prompt, so the other scope (and any file the host also loads) must be free. */
+function refuseDuplicateHook(options: HarnessScope, config: string, spec: PromptHookSpec): void {
   const project = resolveProjectPath(options.projectPath);
   const others = [
     hookConfigPath({ ...options, scope: options.scope === "global" ? "project" : "global" }),
     ...HOST_SPECS[options.harness].memory.alsoLoaded.map((file) => path.join(project, file)),
   ];
   const self = canonical(config);
-  const duplicate = others.find((file) => canonical(file) !== self && hasCommandHook(readOptional(file), "UserPromptSubmit", ownerFlag));
-  if (duplicate) throw new Error(`${label} is already installed in ${duplicate}. Disable that scope first to avoid ${effect}.`);
+  const duplicate = others.find((file) => canonical(file) !== self && hasCommandHook(readOptional(file), "UserPromptSubmit", spec.ownerFlag));
+  if (duplicate) throw new Error(`${spec.label} is already installed in ${duplicate}. Disable that scope first so it does not run twice per prompt.`);
 }

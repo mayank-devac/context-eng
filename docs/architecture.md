@@ -12,7 +12,7 @@
 | How a host's MCP config is read or written | `src/hosts/harness.ts` (one reader and one writer per format) |
 | What `doctor` checks | `src/hosts/doctor.ts` |
 | Recall before each prompt | `src/hosts/recall-hook.ts` |
-| The manual prompt-enhance hook (`/prompt-reframe`) | `src/hosts/prompt-enhance.ts` (runtime), `src/hosts/prompt-reframe.ts` (installer) |
+| The manual prompt-enhance hook (`/prompt-reframe`) | `src/hosts/prompt-enhance.ts` (runtime), `installPromptReframe` in `src/hosts/hook-install.ts` |
 | An MCP tool, its schema or description | `src/mcp/server.ts` |
 | How the MCP server picks a project | `src/mcp/bind-decision.ts` (pure), `src/mcp/project-binder.ts` (I/O) |
 | Create / edit / move / delete memories | `src/memory/engine.ts` |
@@ -72,11 +72,11 @@ host (Claude Code, Codex, Cursor, OpenCode)
 - `harness.ts`: registers the MCP server in each host config; `HostOutcome` union with an exhaustive formatter.
 - `doctor.ts`: read-only checks that reuse `harness.ts`'s readers.
 - `owned-files.ts`: the one installer for skills and commands: owner tags, rollback, conflict reporting.
-- `hook-install.ts`, `postsession.ts`, `prompt-reframe.ts`, `opencode.ts`: recall hooks, postsession skills, the prompt-reframe skill and hook, OpenCode commands, all on top of `owned-files.ts`.
+- `hook-install.ts`, `postsession.ts`, `opencode.ts`: prompt hooks with their skills (recall, prompt-reframe: one `installPromptHook` driven by a `PromptHookSpec`), postsession skills, OpenCode commands, all on top of `owned-files.ts`.
 - `host-menu.ts`: the terminal checkbox menu.
 - `recall-hook.ts`: pure `planRecall` and `recallContext` (token budget), plus a thin I/O shell.
-- `prompt-enhance.ts`: pure `planPromptEnhance` (`skip | usage | enhance`) and the hook's I/O shell; loads no storage code. `prompt-reframe.ts` installs the skill and the hook.
-- `hook-input.ts`: reads one hook event from stdin (1 MiB cap), shared by both prompt hooks.
+- `prompt-enhance.ts`: pure `planPromptEnhance` (`skip | usage | enhance`) and the hook's I/O shell; loads no storage code.
+- `prompt-event.ts`: what both prompt hooks share: reading stdin (1 MiB cap), `parsePromptEvent`, and `afterSkillCommand` (`/skill`, `$skill`, `[$skill](path)`).
 
 ### `src/lib/` and `src/constants/`
 - `lib/fs.ts` (`readOptional`: only `ENOENT` is "missing"; `writeConfigAtomically`), `lib/errors.ts` (`errorMessage`, `assertNever`), `lib/json-config.ts` (JSON/JSONC object parsing), `lib/package-root.ts` (`packageRoot()`, `promptPath()` for `system_prompts/`).

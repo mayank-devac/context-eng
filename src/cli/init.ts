@@ -6,6 +6,7 @@ import { formatHostReport, installHosts, type DurableRuntime } from "../hosts/ha
 import { promptHarnessChoice } from "../hosts/host-menu.js";
 import {
   currentHookRuntime,
+  installPromptReframe,
   installRecallHooks,
   validateDurableRuntime,
   validateHookRuntime,
@@ -14,7 +15,6 @@ import {
 import { installOpencodeCommand } from "../hosts/opencode.js";
 import { installPostsessionHook } from "../hosts/postsession.js";
 import { PROMPT_ENHANCE_HOOK } from "../hosts/prompt-enhance.js";
-import { installPromptReframe } from "../hosts/prompt-reframe.js";
 import type { RecallMode } from "../hosts/recall-hook.js";
 import {
   detectHosts,

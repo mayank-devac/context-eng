@@ -5,10 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseCommand } from "../../src/cli/commands.js";
-import { hookConfigPath, installRecallHooks, type HookRuntime } from "../../src/hosts/hook-install.js";
+import { hookConfigPath, installPromptReframe, installRecallHooks, type HookRuntime } from "../../src/hosts/hook-install.js";
 import { installOpencodeCommand } from "../../src/hosts/opencode.js";
 import { planPromptEnhance, promptEnhanceHook } from "../../src/hosts/prompt-enhance.js";
-import { installPromptReframe } from "../../src/hosts/prompt-reframe.js";
 import type { RecallHarness } from "../../src/hosts/specs.js";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
@@ -37,7 +36,6 @@ const context = (output: string) =>
 describe("prompt-enhance hook", () => {
   it.each<[RecallHarness, string]>([
     ["claude", "/prompt-reframe make the text box feel faster"],
-    ["claude", "/context-eng:prompt-reframe make the text box feel faster"],
     ["codex", "$prompt-reframe make the text box feel faster"],
     ["codex", "[$prompt-reframe](/skills/prompt-reframe/SKILL.md) make the text box feel faster"],
   ])("asks %s to reframe the draft and show it instead of running it: %s", (harness, prompt) => {
@@ -49,7 +47,7 @@ describe("prompt-enhance hook", () => {
   });
 
   it("passes every other prompt through untouched, including the other host's spelling", () => {
-    for (const prompt of ["make it faster", "please /prompt-reframe this", "/prompt-reframer x", "/recall x", "$prompt-reframe x"]) {
+    for (const prompt of ["make it faster", "please /prompt-reframe this", "/prompt-reframer x", "/recall x", "$prompt-reframe x", "/context-eng:prompt-reframe x"]) {
       expect(promptEnhanceHook(event(prompt), "claude")).toBe("");
     }
     expect(promptEnhanceHook({ hook_event_name: "Stop", cwd: "/work" }, "claude")).toBe("");
@@ -134,7 +132,7 @@ describe("init --prompt-reframe", () => {
 
   it("refuses a second copy of the hook in the other scope", () => {
     installPromptReframe({ ...options("codex"), scope: "global" });
-    expect(() => installPromptReframe(options("codex"))).toThrow("prompt-enhance hook is already installed");
+    expect(() => installPromptReframe(options("codex"))).toThrow("Prompt-enhance hook is already installed");
   });
 
   it("disabling where nothing was installed creates no files", () => {

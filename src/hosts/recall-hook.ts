@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import { isDirectory } from "../lib/fs.js";
-import { plainObject } from "../lib/json-config.js";
 import { Engine, type SearchHit } from "../memory/engine.js";
 import { contextHome, layoutFor, resolveProjectPath } from "../memory/paths.js";
 import { approxTokens } from "../memory/tokens.js";
 import { memoryProvenance, retrieveMemories } from "../retrieval/retrieval.js";
 import { loadTypeSafeEvaluator, type RelevanceEvaluator } from "../retrieval/typesafe.js";
-import { readHookInput } from "./hook-input.js";
+import { afterSkillCommand, parsePromptEvent, readHookInput, skillCommand } from "./prompt-event.js";
 import type { RecallHarness } from "./specs.js";
 
 export type RecallMode = "manual" | "automatic" | "off";
@@ -18,12 +16,6 @@ const MIN_AUTOMATIC_WORDS = 2;
 /** Invariant: the context a hook injects stays at or under this many tokens. */
 export const MAX_CONTEXT_TOKENS = 1800;
 const TRUNCATED_SUFFIX = " …[truncated]";
-
-/** How each host spells manual recall at the start of a prompt. */
-const MANUAL_RECALL: Record<RecallHarness, { command: string; prefix: RegExp }> = {
-  claude: { command: "/recall", prefix: /^\/recall(?=\s|$)/ },
-  codex: { command: "$recall", prefix: /^(?:\$recall|\[\$?recall\]\([^\r\n)]+\))(?=\s|$)/ },
-};
 
 export interface RecallHookOptions {
   harness: RecallHarness;
@@ -57,26 +49,20 @@ export type RecallContext =
 /** Anything but a well-formed object throws; other hook events are skipped. */
 export function planRecall(raw: unknown, harness: RecallHarness, mode: RecallMode): RecallPlan {
   if (mode === "off") return { kind: "skip" };
-  if (!plainObject(raw)) throw new Error("hook input must be a JSON object");
-  if (raw.hook_event_name !== "UserPromptSubmit") return { kind: "skip" };
-  const { cwd, prompt } = raw;
-  if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof prompt !== "string") {
-    throw new Error("UserPromptSubmit requires an absolute cwd and a prompt string");
-  }
-  const text = prompt.trim();
-  const { command, prefix } = MANUAL_RECALL[harness];
-  const match = prefix.exec(text);
-  if (match) {
-    const query = text.slice(match[0].length).trim();
-    return query ? { kind: "recall", manual: true, query, cwd } : { kind: "usage", command };
+  const event = parsePromptEvent(raw);
+  if (event.kind === "other") return { kind: "skip" };
+  const { cwd, text } = event;
+  const query = afterSkillCommand(text, harness, "recall");
+  if (query !== undefined) {
+    return query ? { kind: "recall", manual: true, query, cwd } : { kind: "usage", command: skillCommand(harness, "recall") };
   }
   if (mode === "automatic" && worthAutomaticRecall(text)) return { kind: "recall", manual: false, query: text, cwd };
   return { kind: "skip" };
 }
 
-/** Skip host commands (/compact, $skill) and one-word replies (ok, yes) that cannot steer retrieval. */
+/** Skip host commands (/compact, $skill, Codex's `[$skill](path)` link) and one-word replies (ok, yes) that cannot steer retrieval. */
 function worthAutomaticRecall(text: string): boolean {
-  if (!text || text.startsWith("/") || text.startsWith("$")) return false;
+  if (!text || text.startsWith("/") || text.startsWith("$") || text.startsWith("[$")) return false;
   return text.split(/\s+/).length >= MIN_AUTOMATIC_WORDS;
 }
 

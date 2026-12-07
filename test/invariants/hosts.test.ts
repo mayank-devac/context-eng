@@ -8,9 +8,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { upsertMarkedBlock } from "../../src/cli/pointers.js";
 import {
   MARKER_END, MARKER_START, POSTSESSION_OWNER, POSTSESSION_OWNER_FLAG, RECALL_OWNER, RECALL_OWNER_FLAG,
+  PROMPT_REFRAME_OWNER,
 } from "../../src/constants/strings.js";
 import { upsertCodexServer, upsertMcpJson, upsertOpencodeJson } from "../../src/hosts/harness.js";
-import { installRecallHooks, mergeCommandHookConfig } from "../../src/hosts/hook-install.js";
+import { installPromptReframe, installRecallHooks, mergeCommandHookConfig } from "../../src/hosts/hook-install.js";
 import { installOpencodeCommand } from "../../src/hosts/opencode.js";
 import type { FileOps } from "../../src/hosts/owned-files.js";
 import { installPostsessionHook } from "../../src/hosts/postsession.js";
@@ -64,8 +65,18 @@ const INSTALLERS: Installer[] = [
     files: (home) => skill(home, ".claude", "postsession", "SKILL.md"),
     run: (home, enabled, fileOps) => installPostsessionHook({ harness: "claude", enabled, scope: "global", home, projectPath: home, fileOps }),
   },
-  ...(["recall", "postsession"] as const).map((command): Installer => ({
-    label: `opencode ${command}`, owner: command === "recall" ? RECALL_OWNER : POSTSESSION_OWNER,
+  {
+    label: "codex prompt-reframe", owner: PROMPT_REFRAME_OWNER, config: (home) => path.join(home, ".codex", "hooks.json"),
+    files: (home) => skill(home, ".agents", "prompt-reframe", "SKILL.md", "agents/openai.yaml"),
+    run: (home, enabled, fileOps) => installPromptReframe({ harness: "codex", enabled, scope: "global", home, projectPath: home, runtime, fileOps }),
+  },
+  {
+    label: "claude prompt-reframe", owner: PROMPT_REFRAME_OWNER, config: (home) => path.join(home, ".claude", "settings.json"),
+    files: (home) => skill(home, ".claude", "prompt-reframe", "SKILL.md"),
+    run: (home, enabled, fileOps) => installPromptReframe({ harness: "claude", enabled, scope: "global", home, projectPath: home, runtime, fileOps }),
+  },
+  ...(["recall", "postsession", "prompt-reframe"] as const).map((command): Installer => ({
+    label: `opencode ${command}`, owner: { recall: RECALL_OWNER, postsession: POSTSESSION_OWNER, "prompt-reframe": PROMPT_REFRAME_OWNER }[command],
     files: (home) => [path.join(home, ".config", "opencode", "commands", `${command}.md`)],
     run: (home, enabled, fileOps) => installOpencodeCommand({ name: command, enabled, scope: "global", home, projectPath: home, env: {}, fileOps }),
   })),

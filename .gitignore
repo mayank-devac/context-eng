@@ -8,6 +8,8 @@ dist/
 *.db-shm
 .context/
 .DS_Store
+# Personal Claude Code instructions for this checkout.
+CLAUDE.local.md
 # Personal notes stay local; everything else in docs/ is tracked.
 docs/personal/
 docs/how_it_works.md
