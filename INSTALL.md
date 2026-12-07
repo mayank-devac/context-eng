@@ -233,6 +233,12 @@ Run this from inside your project repository:
 context-eng init
 ```
 
+Or do both steps in one command (checks Node 20+, installs from npm, then runs `init`; flags for `init` go after `sh -s --`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mayank-devac/context-eng/master/install.sh | sh
+```
+
 `init` asks for the TypeSafe key (hidden; press Enter to skip), lets you pick the apps, writes their MCP servers and instruction blocks, and can install the prompt-box `recall`, `postsession` and `prompt-enhance` (`prompt-reframe`) integration. See the README for every file it edits.
 
 ### Verify

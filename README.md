@@ -39,6 +39,18 @@ Or follow [INSTALL.md](INSTALL.md) yourself. It covers the plugin for Claude Cod
 - Requires Node.js 20 or newer.
 - Run the command from within your project repository, not from your home directory.
 
+### Install with one command
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mayank-devac/context-eng/master/install.sh | sh
+```
+
+[`install.sh`](install.sh) checks for Node.js 20+, runs the global npm install below, then `context-eng init`. To pass flags to `init`, put them after `sh -s --`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mayank-devac/context-eng/master/install.sh | sh -s -- --recall manual
+```
+
 ### Install (recommended)
 
 Install the command globally, then run setup:
