@@ -48,6 +48,7 @@ export const GROUPS = [
       "plugins/context-eng/rules/context-eng.mdc",
     ],
   },
+  { name: "repository rules", part: "whole", files: ["AGENTS.md", "CLAUDE.md"] },
   { name: "recall intro", part: { region: "recall-intro" }, files: RECALL },
   { name: "recall output rules", part: { region: "recall-show" }, files: RECALL },
   {
