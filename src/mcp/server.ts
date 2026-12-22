@@ -1,8 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readFileSync } from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import { z } from "zod";
 import {
   MAX_CATEGORY_LENGTH,
@@ -13,8 +11,7 @@ import {
   MAX_SEARCH_CATEGORIES,
   STATEMENT_CHECK_TOKENS,
 } from "../constants/limits.js";
-import { parseJsonObject } from "../lib/json-config.js";
-import { packageRoot } from "../lib/package-root.js";
+import { packageVersion } from "../lib/package-root.js";
 import type { Category, Scope, ScopeChoice } from "../memory/categories.js";
 import { EngineError, type Engine, type MemoryMapResult, type MemorySelector } from "../memory/engine.js";
 import { renderMemoryContext, retrieveMemories } from "../retrieval/retrieval.js";
@@ -151,12 +148,6 @@ function mapWithPaths(engine: Engine, scope: ScopeChoice) {
 }
 
 /** Read from package.json so a release bump cannot leave the MCP handshake behind (invariant 11). */
-function packageVersion(): string {
-  const manifest = parseJsonObject(readFileSync(path.join(packageRoot(), "package.json"), "utf8"), "package.json");
-  if (typeof manifest.version !== "string") throw new Error("package.json has no version string");
-  return manifest.version;
-}
-
 type ServerOptions = Partial<BinderOptions> & {
   /** Whether Jev checks that a long new text is one statement. Default on. */
   statementCheck?: StatementCheck;
@@ -169,6 +160,12 @@ export type Jev = RelevanceEvaluator & StatementJudge;
  * The server answers the handshake first; only memory_search and the check of a long text wait.
  */
 type PendingJev = Jev | Promise<Jev>;
+
+/**
+ * Claude Code otherwise defers MCP tools, so the agent spends a tool-search call before it can use one.
+ * Only the two tools every task uses opt out; the rest would cost context in every session.
+ */
+const LOAD_UP_FRONT = { "anthropic/alwaysLoad": true };
 
 export function createServer(initial: Engine, jev: PendingJev, options: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "context-eng", version: packageVersion() });
@@ -189,6 +186,7 @@ export function createServer(initial: Engine, jev: PendingJev, options: ServerOp
       description:
         "Search stored memories before work. Pass the user's request as query; everything else is optional. Returns memory text with each hit's last-updated date, category and project, or a reply starting with `no matching memory`. Reads the project and global memory unless filters.scope narrows it; staging is hidden unless filters.includeStaging is true. hints boost ranking but never filter.",
       annotations: { readOnlyHint: true },
+      _meta: LOAD_UP_FRONT,
       inputSchema: {
         query: z.string().describe("The user's request, in full."),
         categories: z
@@ -241,6 +239,7 @@ export function createServer(initial: Engine, jev: PendingJev, options: ServerOp
       description:
         "Save one lasting claim. Returns the stored memory as JSON. scope defaults to project; use global for facts that hold in every repository. instruction, decision, constraint and mistake are searchable at once; preference, workflow and custom categories start in staging. A new category name too close to an existing one returns NEAR_CATEGORY.",
       annotations: { readOnlyHint: false },
+      _meta: LOAD_UP_FRONT,
       inputSchema: {
         scope: z.enum(["global", "project"]).optional().describe("project (default) or global."),
         category: CategorySchema.describe("Built-in or custom category. A missing custom category is created."),

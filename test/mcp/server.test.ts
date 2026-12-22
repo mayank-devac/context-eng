@@ -139,6 +139,12 @@ describe("MCP stdio server end to end", { timeout: 60_000 }, () => {
     });
   });
 
+  it("asks the host to load search and create up front, so neither needs a tool search first", async () => {
+    const { tools } = await client.listTools();
+    const upFront = tools.filter((tool) => tool._meta?.["anthropic/alwaysLoad"] === true).map((tool) => tool.name);
+    expect(upFront.sort()).toEqual(["memory_create", "memory_search"]);
+  });
+
   it("lists categories in both scopes by default and accepts a scope", async () => {
     await client.callTool({
       name: "memory_create",

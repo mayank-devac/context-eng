@@ -4,6 +4,7 @@ import { MARKER_START, PACKAGE_NAME } from "../constants/strings.js";
 import { assertNever, errorMessage } from "../lib/errors.js";
 import { readOptional } from "../lib/fs.js";
 import { plainObject } from "../lib/json-config.js";
+import { packageVersion } from "../lib/package-root.js";
 import { mcpServerEntry, opencodeServerEntry, readCodexServer, unwrapCmd, usesPackageRunner } from "./harness.js";
 import { HOST_IDS, HOST_SPECS, type HostId, opencodeConfigDir, opencodeConfigFiles } from "./specs.js";
 
@@ -11,25 +12,51 @@ import { HOST_IDS, HOST_SPECS, type HostId, opencodeConfigDir, opencodeConfigFil
 // (MCP servers and prompt hooks), read with init's own parsers. It reports
 //   - a launch through npx / pnpm dlx, which can run the wrong code
 //   - an absolute path that no longer exists (for example after a Node upgrade)
+//   - an older context-eng than the one running doctor (an update under a new Node leaves the old copy behind)
+//   - a source folder, which npm updates never reach
 
 type DoctorLevel = "ok" | "warn" | "error";
 interface DoctorFinding { level: DoctorLevel; file: string; what: string; message: string }
 type Exists = (file: string) => boolean;
 /** The path functions doctor needs; tests pass path.win32 to check Windows rules on any OS. */
-type PathApi = Pick<typeof path, "isAbsolute">;
+type PathApi = Pick<typeof path, "isAbsolute" | "dirname" | "join">;
 
 const NPX_HINT = "uses npx/pnpm dlx; inside a folder whose package.json is named context-eng that runs the folder's code. " +
   "Install globally (npm i -g context-eng) and rerun context-eng init.";
 const MISSING_HINT = "rerun context-eng init (and context-eng init --recall ...) from your current install.";
+const REPLACE_HINT = "Rerun context-eng init and say yes to replacing the entry (for a hook: context-eng init --recall ... or --prompt-reframe ...).";
 const SERVER = "MCP server";
 /** The order doctor has always printed servers in. */
 const SERVER_ORDER: readonly HostId[] = ["claude", "cursor", "codex", "opencode"];
+
+/** Compares the major.minor.patch numbers. */
+export function isOlderVersion(version: string, than: string): boolean {
+  return version.localeCompare(than, "en", { numeric: true }) < 0;
+}
+
+/** Why the context-eng copy a launch starts is not the release the user expects, or undefined when it is fine. */
+function outdatedCopy(launch: readonly string[], paths: PathApi): string | undefined {
+  const entry = launch.find((word) => paths.isAbsolute(word) && /[/\\]cli-entry\.[jt]s$/.test(word));
+  if (entry === undefined) return undefined;
+  const root = paths.dirname(paths.dirname(entry));
+  if (entry.endsWith(".ts")) return `runs the source folder ${root}, which npm updates never reach. ${REPLACE_HINT}`;
+  if (readOptional(paths.join(root, "package.json")) === null) return undefined;
+  try {
+    const version = packageVersion(root);
+    const running = packageVersion();
+    return isOlderVersion(version, running) ? `starts ${version}, but you are running ${running}. ${REPLACE_HINT}` : undefined;
+  } catch (error) {
+    return `cannot tell which version ${root} is (${errorMessage(error)}); reinstall context-eng`;
+  }
+}
 
 /** Checks one launch, given as its separate words (command first). */
 export function checkLaunch(file: string, what: string, launch: readonly string[], exists: Exists, paths: PathApi = path): DoctorFinding {
   if (usesPackageRunner(launch)) return { level: "warn", file, what, message: NPX_HINT };
   const missing = unwrapCmd(launch).filter((word) => paths.isAbsolute(word) && !exists(word));
   if (missing.length > 0) return { level: "error", file, what, message: `missing ${missing.join(", ")}; ${MISSING_HINT}` };
+  const outdated = outdatedCopy(launch, paths);
+  if (outdated !== undefined) return { level: "warn", file, what, message: outdated };
   return { level: "ok", file, what, message: launch.join(" ") };
 }
 

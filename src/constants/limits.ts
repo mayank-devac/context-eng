@@ -12,6 +12,11 @@ export const MAX_CATEGORY_LENGTH = 64;
 /** A new category name at least this similar to an existing one (0 to 1) is treated as a typo. */
 export const NEAR_CATEGORY_SIMILARITY = 0.8;
 
+// ── Opening databases ───────────────────────────────────────────────────────
+/** How long to wait for another context-eng process that holds a database lock. */
+export const DB_LOCK_TIMEOUT_MS = 5000;
+export const DB_LOCK_RETRY_MS = 10;
+
 // ── Searching memories ──────────────────────────────────────────────────────
 export const MAX_HITS = 50;
 export const MAX_READ_TOKENS = 4000;

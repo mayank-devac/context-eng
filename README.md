@@ -166,7 +166,7 @@ It installs the same `context-eng` command. Don't install both packages globally
 npm install -g context-eng@latest --prefer-online --registry https://registry.npmjs.org
 ```
 
-Then restart Claude Code, Codex, Cursor, or OpenCode so they load the new version, and run `context-eng doctor`. You only need to rerun `context-eng init` if you also switched Node versions.
+Then restart Claude Code, Codex, Cursor, or OpenCode so they load the new version, and run `context-eng doctor`. If you also switched Node versions, your apps still start the old copy: `doctor` shows `WARN ... starts <old version>`. Rerun `context-eng init` and say yes to replacing the entry.
 
 From a checkout of this repo, `npm run update-device` does the same install, repairs a stale vite-plus `context-eng` link if it finds one, prints the installed version, and runs `doctor`.
 
@@ -181,7 +181,7 @@ context-eng doctor
 - MCP servers in `~/.claude.json`, `~/.cursor/mcp.json`, `~/.codex/config.toml`, and OpenCode's `opencode.json`/`opencode.jsonc` (in `~/.config/opencode/`, the project root, and the project's `.opencode/`). A `.jsonc` file with comments that mentions `context-eng` is reported as `WARN`, because `doctor` cannot read JSONC
 - prompt hooks in `~/.claude/settings.json`, `~/.codex/hooks.json`, and the current project's `.claude/` and `.codex/` hook files
 
-Each line is `ok`, `WARN` (starts through `npx`/`pnpm dlx`), or `ERROR` (points at a file that no longer exists, for example after you switch or remove a Node version). It exits with code 1 when it finds a problem. Use `--project <path>` to check another project's hook files.
+Each line is `ok`, `WARN` (starts through `npx`/`pnpm dlx`, an older version than the one you are running, or a source folder), or `ERROR` (points at a file that no longer exists, for example after you switch or remove a Node version). It exits with code 1 when it finds a problem. Use `--project <path>` to check another project's hook files.
 
 ### Fix common problems
 
@@ -189,6 +189,7 @@ Each line is `ok`, `WARN` (starts through `npx`/`pnpm dlx`), or `ERROR` (points 
 |---|---|---|
 | `doctor` shows `ERROR ... missing .../bin/node` | You upgraded or removed the Node version context-eng was installed with | `npm install -g context-eng`, then `context-eng init` (and `context-eng init --recall manual` if you use hooks) |
 | `doctor` shows `WARN ... uses npx` | Setup ran from `npx`/`pnpm dlx` | Install globally (above), rerun `context-eng init`, and say yes to replacing the old entry |
+| `doctor` shows `WARN ... starts <old version>` | You updated context-eng under another Node version, so the app still starts the old copy | `context-eng init`, and say yes to replacing the old entry (and `context-eng init --recall manual` if you use hooks) |
 | Memory tools missing in the app | App not restarted, or setup skipped it | Restart the app; run `context-eng doctor` |
 | `readlink ~/.vite-plus/bin/context-eng` points at an older Node version | A vite-plus update moved its link back | `npm run update-device` from the repo, or `ln -sf "$(npm prefix -g)/bin/context-eng" ~/.vite-plus/bin/context-eng` |
 | `context-eng: refusing to start: N copies are already nested` | Something keeps starting context-eng in a loop; the copy limit stopped it | Run `context-eng doctor` and fix what it reports |

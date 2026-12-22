@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkLaunch, formatDoctor, runDoctor, shellWords } from "../../src/hosts/doctor.js";
+import { checkLaunch, formatDoctor, isOlderVersion, runDoctor, shellWords } from "../../src/hosts/doctor.js";
+import { packageVersion } from "../../src/lib/package-root.js";
 import { checkSpawnDepth, DEPTH_VARIABLE, MAX_DEPTH } from "../../src/cli/spawn-guard.js";
 
 const dirs: string[] = [];
@@ -153,6 +154,49 @@ describe("doctor", () => {
 
     writeFileSync(path.join(project, "opencode.json"), '{ "mcp": { "context-eng": ');
     expect(runDoctor({ home, projectPath: project, exists }).map((item) => item.level)).toEqual(["error"]);
+  });
+
+  describe("which version an app starts", () => {
+    /** A Claude config that starts the context-eng installed at `root`, whose manifest is `manifest`. */
+    function check(manifest: string, entry = "dist/cli-entry.js") {
+      const home = tempDir();
+      const root = path.join(home, "node_modules", "context-eng");
+      const file = path.join(root, entry);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "");
+      writeFileSync(path.join(root, "package.json"), manifest);
+      writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: {
+        "context-eng": { command: process.execPath, args: [file, "mcp"] },
+      } }));
+      return { root, findings: runDoctor({ home, projectPath: tempDir() }) };
+    }
+    const version = (value: string) => JSON.stringify({ name: "context-eng", version: value });
+
+    it("warns when an app starts an older version than the one running doctor", () => {
+      expect(check(version("0.0.9")).findings).toMatchObject([
+        { level: "warn", message: expect.stringMatching(new RegExp(`starts 0\\.0\\.9.*you are running ${packageVersion()}.*context-eng init`)) },
+      ]);
+    });
+
+    it.each([["the same", packageVersion()], ["a newer", "999.10.0"]])("accepts %s version", (_, value) => {
+      expect(check(version(value)).findings).toMatchObject([{ level: "ok" }]);
+    });
+
+    it("warns when an app runs a source folder instead of an installed release", () => {
+      const { root, findings } = check(version(packageVersion()), "src/cli-entry.ts");
+      expect(findings).toMatchObject([{ level: "warn", message: expect.stringContaining(`source folder ${root}`) }]);
+    });
+
+    it("warns instead of failing when the installed package.json is broken", () => {
+      expect(check("{").findings).toMatchObject([{ level: "warn", message: expect.stringContaining("package.json") }]);
+    });
+
+    it("compares version numbers, not text", () => {
+      expect(isOlderVersion("0.9.0", "0.10.0")).toBe(true);
+      expect(isOlderVersion("0.10.0", "0.9.0")).toBe(false);
+      expect(isOlderVersion("1.0.0", "0.99.99")).toBe(false);
+      expect(isOlderVersion("0.4.0", "0.4.0")).toBe(false);
+    });
   });
 
   it("says so when nothing is configured", () => {

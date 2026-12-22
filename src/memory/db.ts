@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { DB_LOCK_RETRY_MS, DB_LOCK_TIMEOUT_MS } from "../constants/limits.js";
 import { STAGING, type Category, type Scope } from "./categories.js";
 import { parseLabels } from "./text.js";
 import { approxTokens } from "./tokens.js";
@@ -142,13 +143,30 @@ const LABEL_COLUMNS = [["topic", "topics"], ["tag", "tags"], ["link", "links"]] 
 
 function open(file: string, schema: string): Db {
   mkdirSync(path.dirname(file), { recursive: true });
-  const db = new Database(file);
-  db.pragma("journal_mode = WAL");
-  db.pragma("busy_timeout = 5000");
+  const db = new Database(file, { timeout: DB_LOCK_TIMEOUT_MS });
+  useWal(db);
   db.pragma("synchronous = NORMAL");
   db.pragma("foreign_keys = ON");
   db.exec(schema);
   return db;
+}
+
+/**
+ * Switches a new database to WAL. SQLite's own lock timeout does not cover this switch: it fails at
+ * once while another process creates the same file (two apps starting together), so wait here.
+ */
+function useWal(db: Db): void {
+  const deadline = Date.now() + DB_LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      db.pragma("journal_mode = WAL");
+      return;
+    } catch (error) {
+      const locked = error instanceof Database.SqliteError && error.code.startsWith("SQLITE_BUSY");
+      if (!locked || Date.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, DB_LOCK_RETRY_MS);
+    }
+  }
 }
 
 export function openCategoryDb(file: string): Db {
