@@ -5,12 +5,12 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { createServer } from "../../src/mcp/server.js";
+import { createServer, type Jev } from "../../src/mcp/server.js";
 import { Engine } from "../../src/memory/engine.js";
-import type { RelevanceEvaluator } from "../../src/retrieval/typesafe.js";
+import type { StatementCheck } from "../../src/retrieval/statement.js";
 
-/** Search stays local and never reads a key from the environment or the keychain. */
-const LOCAL_ONLY: RelevanceEvaluator = { available: () => false, evaluate: async () => [] };
+/** Never asks Jev, and never reads a key from the environment or the keychain. */
+const LOCAL_ONLY: Jev = { available: () => false, evaluate: async () => [], oneStatementProbability: async () => 0 };
 
 /**
  * What the test client answers to roots/list: no roots capability, an error, or these folders
@@ -43,11 +43,18 @@ export async function openInProcessServer(options: {
   home: string;
   contextHome: string;
   roots?: ClientRoots | undefined;
+  jev?: Jev;
+  statementCheck?: StatementCheck;
 }): Promise<InProcessServer> {
   const roots = options.roots ?? { kind: "none" };
   const engine = new Engine({ home: options.contextHome });
   const logs: string[] = [];
-  const server = createServer(engine, LOCAL_ONLY, { cwd: options.cwd, home: options.home, log: (line) => logs.push(line) });
+  const server = createServer(engine, options.jev ?? LOCAL_ONLY, {
+    cwd: options.cwd,
+    home: options.home,
+    log: (line) => logs.push(line),
+    ...(options.statementCheck === undefined ? {} : { statementCheck: options.statementCheck }),
+  });
   const client = new Client(
     { name: "context-eng-in-process-test", version: "0.0.0" },
     roots.kind === "none" ? {} : { capabilities: { roots: {} } },

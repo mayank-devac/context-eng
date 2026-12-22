@@ -78,4 +78,20 @@ describe("TypeSafe relevance evaluator", () => {
     );
     expect(DEFAULT_JEV_TIMEOUT_MS).toBe(10_000);
   });
+
+  it("asks for one statement with only the memory text, and rejects an answer that is not a probability", async () => {
+    let request: unknown;
+    let noul: unknown = 0.8;
+    const evaluator = new TypeSafeRelevanceEvaluator({
+      apiKey: "test-key",
+      fetcher: async (_url, init) => {
+        request = JSON.parse(String(init?.body));
+        return Response.json({ answers: { one_statement: { type: "noul", noul } } });
+      },
+    });
+    await expect(evaluator.oneStatementProbability("Use tabs.")).resolves.toBe(0.8);
+    expect(request).toMatchObject({ model: "jev-latest", state: { memory: "Use tabs." }, questions: { one_statement: { type: "noul" } } });
+    noul = 1.2;
+    await expect(evaluator.oneStatementProbability("Use tabs.")).rejects.toThrow("one-statement check omitted one_statement");
+  });
 });

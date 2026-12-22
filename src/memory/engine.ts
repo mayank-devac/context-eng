@@ -18,7 +18,7 @@ import {
 import {
   EngineError, normalizeSearch, selectCandidates, type SearchDebugSnapshot, type SearchInput, type SearchResult,
 } from "./search.js";
-import { hasMultipleSentences, normalizeLabel, normalizeLabels } from "./text.js";
+import { collapseWhitespace, normalizeLabel, normalizeLabels } from "./text.js";
 import { approxTokens } from "./tokens.js";
 
 export { EngineError } from "./search.js";
@@ -478,14 +478,11 @@ function checkCategory(category: Category): string {
 }
 
 function normalizeContent(raw: string): string {
-  const content = (raw ?? "").replace(/\s+/g, " ").trim();
+  const content = collapseWhitespace(raw ?? "");
   if (content.length === 0) throw new EngineError("EMPTY_CONTENT", "content is empty");
-  if (hasMultipleSentences(content)) {
-    throw new EngineError("NOT_ONE_SENTENCE", "content must be one sentence / one claim");
-  }
   const tokens = approxTokens(content);
   if (tokens > MAX_TOKENS) {
-    throw new EngineError("TOO_LONG", `content is ~${tokens} tokens; hard cap is ${MAX_TOKENS}`);
+    throw new EngineError("TOO_LONG", `content is ~${tokens} tokens; the limit is ${MAX_TOKENS}. Keep one statement and its reason; save other statements separately.`);
   }
   return content;
 }

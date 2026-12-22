@@ -14,7 +14,7 @@ write:  create → (staging?) promote → edit when stale → demote → delete 
 1. **Bind a project (usually automatic).** In order: `projectPath` on a call or `memory_bind`; MCP start with `--project`; otherwise, before the first call that reads project memory, the server binds the client's only `file://` MCP root, else the git top-level of its working directory. It never auto-binds the home folder, tries once per server, and never replaces an explicit bind. With no project, `global` operations work and `project`/`both` operations return `PROJECT_NOT_BOUND`; retry that call with `projectPath`.
 2. **Search first.** Call `memory_search` with the user's request as `query`. Use the returned text as context.
 3. **Handle no hits.** A reply that starts with `no matching memory.` means nothing matched. Continue without stored context.
-4. **Write rarely.** Save only a lasting claim: one sentence, in the right scope and category.
+4. **Write rarely.** Save only a lasting claim: one statement, in the right scope and category.
 
 **Hook-supplied recall.** When the prompt already contains a `<context_eng_recall>` block from the host hook, search has already run (an `empty` or `error` result counts too). Use it without calling `memory_search` again unless the task needs more. Automatic recall stays quiet and lets the task continue; explicit `/recall` shows the memories, usage, empty result, or error, then waits.
 
@@ -122,7 +122,7 @@ Jev answers **Noul** (0–1 yes-probability), not a nuance score. Gate is strict
 
 ## Write
 
-Content: one sentence / one claim. Whitespace collapsed. Empty → `EMPTY_CONTENT`. Two sentences (`.!?` then a new capital letter) → `NOT_ONE_SENTENCE`. Over ~800 tokens → `TOO_LONG`.
+Content: one statement; its reason or an example may follow. If two parts could change separately, save two memories. Over ~250 tokens, Jev also checks this when it is available; a no → `NOT_ONE_STATEMENT`. Whitespace collapsed. Empty → `EMPTY_CONTENT`. Over ~800 tokens (600 words) → `TOO_LONG`.
 
 Labels: `subject` one value; `topics` / `tags` / `links` ≤10, each ≤64. `importance` 0–1, default 0.5.
 
@@ -150,8 +150,9 @@ Delete requires `chat_id === staging`. Promoted → `NOT_STAGING` (“use memory
 | `INVALID_SORT`         | `by` or `order` not in the allowed set                                                                            |
 | `INVALID_IMPORTANCE`   | not a number in 0–1                                                                                               |
 | `EMPTY_CONTENT`        | content empty after trim                                                                                          |
-| `NOT_ONE_SENTENCE`     | more than one claim                                                                                               |
 | `TOO_LONG`             | content over 800 tokens                                                                                           |
+| `NOT_ONE_STATEMENT`    | a text over 250 tokens reads as several statements; save each as its own memory, or shorten it                    |
+| `PROJECT_CHANGED`      | the bound project changed while a long text was being checked; nothing was saved, so retry                        |
 | `NOT_FOUND`            | id or line missing (in that category, when one is given)                                                          |
 | `AMBIGUOUS_LINE`       | line text matches more than one memory                                                                            |
 | `LINE_ID_MISMATCH`     | id and line were both sent and are not the same memory                                                            |

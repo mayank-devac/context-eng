@@ -29,6 +29,8 @@ export type ScopeOwner = { scope: "global" } | { scope: "project"; projectKey: s
 
 export const STAGING = "staging";
 export const MAX_TOKENS = 800;
+/** Above this, Jev must agree that a new text is one statement (when Jev can be asked). */
+export const STATEMENT_CHECK_TOKENS = 250;
 export const MAX_HITS = 50;
 export const MAX_READ_TOKENS = 4000;
 export const MAX_SEARCH_CATEGORIES = 4;

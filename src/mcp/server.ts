@@ -12,13 +12,16 @@ import {
   MAX_FILTER_VALUES,
   MAX_HITS,
   MAX_SEARCH_CATEGORIES,
+  MAX_TOKENS,
+  STATEMENT_CHECK_TOKENS,
   type Category,
   type Scope,
   type ScopeChoice,
 } from "../memory/categories.js";
 import { EngineError, type Engine, type MemoryMapResult, type MemorySelector } from "../memory/engine.js";
 import { renderMemoryContext, retrieveMemories } from "../retrieval/retrieval.js";
-import type { RelevanceEvaluator } from "../retrieval/typesafe.js";
+import { requireOneStatement, type StatementCheck } from "../retrieval/statement.js";
+import type { RelevanceEvaluator, StatementJudge } from "../retrieval/typesafe.js";
 import { ProjectBinder, type BinderOptions } from "./project-binder.js";
 
 const CategorySchema = z.string().min(1).max(MAX_CATEGORY_LENGTH);
@@ -52,7 +55,7 @@ const ConfirmNewCategorySchema = z
   .boolean()
   .optional()
   .describe("Set true only when retrying after NEAR_CATEGORY, to create the new category anyway.");
-const ONE_CLAIM = "One sentence, one claim, at most about 800 tokens.";
+const ONE_STATEMENT = `One statement, at most about ${MAX_TOKENS} tokens (600 words). Its reason or an example may follow. If two parts could change separately, save two memories. Over ${STATEMENT_CHECK_TOKENS} tokens, a model may check this and refuse with NOT_ONE_STATEMENT.`;
 
 /** Names one memory for promote, demote and delete. */
 const TARGET_SHAPE = {
@@ -156,13 +159,17 @@ function packageVersion(): string {
   return manifest.version;
 }
 
-export type ServerOptions = Partial<BinderOptions>;
+export type ServerOptions = Partial<BinderOptions> & {
+  /** Whether Jev checks that a long new text is one statement. Default on. */
+  statementCheck?: StatementCheck;
+};
 
 /**
  * The evaluator may still be loading: reading the TypeSafe key can wait on the OS keychain (macOS may
- * prompt), so the server answers the handshake first and only memory_search waits for the key.
+ * prompt), so the server answers the handshake first; only memory_search and the check of a long text wait for the key.
  */
-type PendingEvaluator = RelevanceEvaluator | Promise<RelevanceEvaluator>;
+export type Jev = RelevanceEvaluator & StatementJudge;
+type PendingEvaluator = Jev | Promise<Jev>;
 
 export function createServer(engine: Engine, evaluator: PendingEvaluator, options: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "context-eng", version: packageVersion() });
@@ -171,6 +178,20 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
     home: options.home ?? os.homedir(),
     log: options.log ?? ((line) => process.stderr.write(`${line}\n`)),
   });
+
+  /** Runs a synchronous write after the check. The project must not change while Jev answers. */
+  const writeChecked = async <T>(content: string | undefined, write: () => T): Promise<T> => {
+    if (content === undefined) return write();
+    const project = engine.projectPath;
+    await requireOneStatement(content, async () => evaluator, options.statementCheck ?? "on");
+    if (engine.projectPath !== project) {
+      throw new EngineError(
+        "PROJECT_CHANGED",
+        "the bound project changed while this memory was being checked; nothing was saved. Bind the right project and retry.",
+      );
+    }
+    return write();
+  };
 
   server.registerTool(
     "memory_search",
@@ -235,7 +256,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
         scope: z.enum(["global", "project"]).optional().describe("project (default) or global."),
         category: CategorySchema.describe("Built-in or custom category. A missing custom category is created."),
         confirmNewCategory: ConfirmNewCategorySchema,
-        content: z.string().describe(ONE_CLAIM),
+        content: z.string().describe(ONE_STATEMENT),
         subject: SubjectSchema.optional(),
         ...LABELS_SHAPE,
         importance: ImportanceSchema.optional().describe("0 to 1. Default 0.5."),
@@ -245,7 +266,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
     ({ projectPath, scope, ...fields }) =>
       jsonReply(async () => {
         await binder.prepare(projectPath, scope);
-        return engine.create({ ...fields, scope: createScope(engine, scope) });
+        return writeChecked(fields.content, () => engine.create({ ...fields, scope: createScope(engine, scope) }));
       }, "memory_create"),
   );
 
@@ -259,7 +280,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
       inputSchema: {
         currentCategory: CategorySchema.optional().describe("Category holding the memory now. Optional."),
         id: z.string().describe("Memory id from memory_map."),
-        content: z.string().optional().describe(`Replacement text. ${ONE_CLAIM}`),
+        content: z.string().optional().describe(`Replacement text. ${ONE_STATEMENT}`),
         category: CategorySchema.optional().describe("New category; moves the memory."),
         confirmNewCategory: ConfirmNewCategorySchema,
         subject: SubjectSchema.nullable().optional().describe("null clears it."),
@@ -270,7 +291,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
     ({ currentCategory, id, ...patch }) =>
       jsonReply(async () => {
         await binder.prepare(undefined, "both");
-        return engine.edit(currentCategory, id, patch);
+        return writeChecked(patch.content, () => engine.edit(currentCategory, id, patch));
       }, "memory_edit"),
   );
 
@@ -345,8 +366,8 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
   return server;
 }
 
-export async function runStdio(engine: Engine, evaluator: PendingEvaluator): Promise<void> {
-  const server = createServer(engine, evaluator);
+export async function runStdio(engine: Engine, evaluator: PendingEvaluator, options: ServerOptions = {}): Promise<void> {
+  const server = createServer(engine, evaluator, options);
   await server.connect(new StdioServerTransport());
 
   await new Promise<void>((resolve) => {

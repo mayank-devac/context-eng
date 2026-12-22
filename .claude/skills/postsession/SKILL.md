@@ -24,7 +24,7 @@ Use only this conversation. Do not read transcript files, call another model or 
 
 1. Choose the scope. Use `project` unless the user asked for memory that applies to every repository; then use `global`.
 2. If you are not sure the lesson is new, run one narrow `memory_search` in that scope. If it is already stored, stop: there is nothing to save.
-3. Call `memory_create` with one sentence, an existing category, the scope, and, for project scope, the `projectPath` described below.
+3. Call `memory_create` with one statement (its reason may follow), an existing category, the scope, and, for project scope, the `projectPath` described below.
 4. Read the result. If `promoted` is `false`, call `memory_promote` with the returned `memory.category` and `memory.id`, and check that it succeeded.
 
 Use only the context-eng memory tools. Never write to the SQLite files or edit project files as a workaround.

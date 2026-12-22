@@ -5,7 +5,7 @@ description: How to use the context-eng memory tools (memory_search, memory_crea
 
 # Context memory
 
-context-eng keeps short, one-sentence memories in a local notebook under `~/.context/`. Use the MCP tools only; never open the SQLite files or edit `map.md` by hand.
+context-eng keeps short, one-statement memories in a local notebook under `~/.context/`. Use the MCP tools only; never open the SQLite files or edit `map.md` by hand.
 
 ## The loop
 
@@ -42,7 +42,7 @@ A search result that starts with `no matching memory` means nothing matched. Car
 
 ## Write
 
-- **One sentence, one claim.** Two sentences are rejected (`NOT_ONE_SENTENCE`); over about 800 tokens is rejected (`TOO_LONG`).
+- **One statement.** Its reason or an example may follow. If two parts could change separately, save two memories. Over about 250 tokens, Jev may check this and refuse (`NOT_ONE_STATEMENT`). Over about 800 tokens (600 words) is rejected (`TOO_LONG`).
 - `scope` is `project` (this repository, the default) or `global` (every repository).
 - Built-in categories: `instruction`, `mistake`, `preference`, `decision`, `constraint`, `workflow`.
 - These are searchable at once: `instruction`, `decision`, `constraint`, `mistake`.
@@ -68,7 +68,9 @@ Search returns plain text. Write tools return JSON; failures look like `{ "error
 |------|-----|
 | `PROJECT_NOT_BOUND` | The server found no project. Retry with `projectPath` (or `scope: "global"` on create), or call `memory_bind` for id-based tools. |
 | `INVALID_CATEGORY` | Call `memory_list_categories` and use an existing name. |
-| `NOT_ONE_SENTENCE` / `TOO_LONG` | Shorten to one sentence. |
+| `NOT_ONE_STATEMENT` | Save each statement as its own memory, or shorten to 250 tokens. |
+| `PROJECT_CHANGED` | The project changed during the check; bind the right one and retry. |
+| `TOO_LONG` | Keep one statement and its reason; save other statements separately. |
 | `NOT_FOUND` | Get the right id from `memory_map`. |
 | `NOT_STAGING` | Call `memory_demote` before `memory_delete`. |
 

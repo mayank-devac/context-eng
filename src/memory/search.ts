@@ -24,13 +24,14 @@ export type EngineErrorCode =
   | "INVALID_LIMIT"
   | "EMPTY_CONTENT"
   | "TOO_LONG"
-  | "NOT_ONE_SENTENCE"
+  | "NOT_ONE_STATEMENT"
   | "NOT_FOUND"
   | "AMBIGUOUS_LINE"
   | "LINE_ID_MISMATCH"
   | "NOT_STAGING"
   | "INVALID_PROJECT_PATH"
   | "PROJECT_NOT_BOUND"
+  | "PROJECT_CHANGED"
   | "INVALID_IMPORTANCE";
 
 export class EngineError extends Error {

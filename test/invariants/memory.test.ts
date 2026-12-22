@@ -10,6 +10,7 @@ import {
   MAX_FILTER_VALUE_LENGTH,
   MAX_HITS,
   MAX_READ_TOKENS,
+  MAX_TOKENS,
   canonicalCategory,
   displayCategory,
   isCategory,
@@ -18,6 +19,7 @@ import {
 import { openCategoryDb } from "../../src/memory/db.js";
 import { Engine } from "../../src/memory/engine.js";
 import { normalizeLabel, parseLabels } from "../../src/memory/text.js";
+import { approxTokens } from "../../src/memory/tokens.js";
 import { categoryDatabases, expectEngineError, readDatabase, withEngine } from "../support/engine.js";
 
 // Each run opens fresh SQLite files, so database-backed properties use fewer runs.
@@ -337,6 +339,48 @@ describe("timestamps are stored in seconds after a database opens", () => {
           rmSync(dir, { recursive: true, force: true });
         }
       }),
+      DB_RUNS,
+    );
+  });
+});
+
+describe("one statement per memory: the length limit is the only content check", () => {
+  const wordArb = fc.stringMatching(/^[A-Za-z][a-z]{0,7}$/);
+  // Punctuation that a sentence splitter could mistake for a second statement.
+  const joinArb = fc.constantFrom(" ", ". ", "? ", "! ", " (e.g. ", ", i.e. ", " vs. ", " etc. ", ' said "no." ', " ... ");
+  const contentArb = fc
+    .tuple(wordArb, fc.array(fc.tuple(joinArb, wordArb), { maxLength: 30 }))
+    .map(([first, rest]) => first + rest.map(([join, word]) => join + word).join(""));
+
+  it("saves and edits any text within the limit unchanged, whatever its punctuation", () => {
+    fc.assert(
+      fc.property(contentArb, (content) =>
+        withEngine((engine) => {
+          const { memory } = engine.create({ scope: "project", category: "mistake", content });
+          expect(memory.content).toBe(content);
+          const other = engine.create({ scope: "project", category: "mistake", content: sentence(0) }).memory;
+          expect(engine.edit("mistake", other.id, { content }).content).toBe(content);
+        }),
+      ),
+      DB_RUNS,
+    );
+  });
+
+  it("refuses a text exactly when it is over the limit, and stores nothing then", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: MAX_TOKENS * 2 }), (words) =>
+        withEngine((engine) => {
+          const content = Array.from({ length: words }, () => "word").join(" ");
+          const create = () => engine.create({ scope: "project", category: "mistake", content });
+          if (approxTokens(content) <= MAX_TOKENS) {
+            expect(create().memory.content).toBe(content);
+            return;
+          }
+          expectEngineError(create, "TOO_LONG");
+          const stored = categoryDatabases(engine).flatMap(({ file }) => readDatabase(file, "SELECT id FROM memories"));
+          expect(stored).toEqual([]);
+        }),
+      ),
       DB_RUNS,
     );
   });

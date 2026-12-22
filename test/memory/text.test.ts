@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { projectKey } from "../../src/memory/paths.js";
-import { buildFtsQuery, correctTypoQuery, editDistance, hasMultipleSentences, keywords } from "../../src/memory/text.js";
+import { buildFtsQuery, correctTypoQuery, editDistance, keywords } from "../../src/memory/text.js";
 import { approxTokens } from "../../src/memory/tokens.js";
 
 describe("keywords and FTS query", () => {
@@ -40,13 +40,6 @@ describe("keywords and FTS query", () => {
   it("counts transpositions as one edit", () => {
     expect(editDistance("ab", "ba")).toBe(1);
     expect(editDistance("decision", "decisions")).toBe(1);
-  });
-});
-
-describe("hasMultipleSentences", () => {
-  it("allows one sentence and rejects a second", () => {
-    expect(hasMultipleSentences("Revoke Blob URLs after use.")).toBe(false);
-    expect(hasMultipleSentences("Use TypeScript for new files. Prefer interfaces.")).toBe(true);
   });
 });
 

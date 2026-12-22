@@ -19,6 +19,7 @@ All property tests live in `test/invariants/<area>.test.ts`.
 | 5 | Project-scope and id-based calls on an unbound engine fail with `PROJECT_NOT_BOUND` and create no project folder. | proven + tested: `Binding = unbound \| bound{layout, store}`, so project storage cannot be reached without a layout | "refuses every project or id-based call and creates no project folder" |
 | 6 | Category canonicalization is idempotent; one database file per canonical name. | tested | "canonicalizes any string idempotently, also through the display form", "stores every spelling of one canonical name in one catalog record and one database file" |
 | 12 | Memory ids are unique across all category databases, so `locateById` finds any memory without a category. | tested | "finds any memory by id alone, in either scope and any category" |
+| – | Any non-empty text of at most 800 estimated tokens can be saved, whatever its punctuation; longer text is refused and stores nothing. | **counterexample found** (2026-12-22): the one-sentence check took the period of an abbreviation for a sentence end and refused the memory (`NOT_ONE_SENTENCE`). Shrunk input: `A, i.e. a`. The check is gone; the agent judges "one statement", and Jev checks texts over 250 tokens. | "saves and edits any text within the limit unchanged, whatever its punctuation", "refuses a text exactly when it is over the limit, and stores nothing then" |
 | – | Stored timestamps are seconds after a database opens (older builds wrote milliseconds). | tested | "repairs any mix of second and millisecond timestamps written by older builds" |
 
 ## Retrieval (`test/invariants/retrieval.test.ts`)
@@ -36,6 +37,7 @@ All property tests live in `test/invariants/<area>.test.ts`.
 | 8 | Marked-block upsert is idempotent and keeps the text outside the markers. | **counterexample found** (phase 2), fixed in phase 4a: a lone start marker made the second run delete the user's text after it; an end marker before a start marker made every run append another block. | "holds with or without an existing block", "is idempotent and never deletes the user's text, for any mix of stray markers", "keeps the user's text around a lone start marker / an end marker before a start marker" |
 | 9 | Installers only change files that carry their owner tag; a failed install rolls back. | tested | "invariant 9: installers only change their own files and roll back on failure" (9 installers, prompt-reframe included, × file states × failure points) |
 | 10 | Config edits keep unrelated JSON and TOML keys. | tested | "upsertMcpJson keeps every other setting and server", "upsertOpencodeJson keeps every other setting and server in both config shapes", "upsertCodexServer keeps every other TOML table and key…", "mergeCommandHookConfig keeps every other setting, event and handler" |
+| – | Replacing a Claude or Cursor server launch keeps every other setting on that server (`env`, timeouts), and a rerun changes nothing. | **counterexample found** (2026-12-22): `init` replaced the whole entry, so `env` and the statement-check off switch were lost. Shrunk input: `claude`, no settings, `env: {}`. | "changes only the launch, and a rerun changes nothing, for any settings" |
 | – | Each host outcome is one of `not_installed \| not_selected \| failed \| kept \| unchanged \| written`. | proven: `HostOutcome` union, printed by a `switch` ending in `assertNever` | – |
 
 ## CLI and hooks (`test/invariants/cli.test.ts`)
@@ -57,4 +59,6 @@ All property tests live in `test/invariants/<area>.test.ts`.
 | # | Invariant | Status | Test |
 |---|---|---|---|
 | 11 | The MCP server reports `package.json`'s version. | **counterexample found**: the server hard-coded `"0.2.0"` and the release script had to rewrite it. It now reads `package.json`. | "the version in the MCP handshake equals package.json's version" |
+| – | A new text is refused as `NOT_ONE_STATEMENT` only when it is 251 to 800 tokens, the check is on, and Jev answered no. Jev is asked in no other case; without its answer only the 800-token limit applies. | tested | "asks Jev only about long texts, and refuses only on its no, for any length, answer and setting" |
+| – | A memory is never written to a project that was bound while Jev was answering. | tested (fails when the guard is removed) | "memory_create / memory_edit never writes to a project bound while Jev was answering" |
 | – | Auto-bind never binds the home folder, and an explicit `projectPath` or `memory_bind` always wins. | tested | `test/mcp/bind-decision.test.ts`, `test/mcp/defaults.test.ts` |

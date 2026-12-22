@@ -31,9 +31,9 @@ export function keywords(text: string): string[] {
   return out;
 }
 
-/** True when a second sentence starts after `.` `!` or `?`. */
-export function hasMultipleSentences(content: string): boolean {
-  return /[.!?]["')\]]*\s+[A-Za-z]/.test(content.trim());
+/** Memory text is stored on one line. */
+export function collapseWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 /** Labels are stored as one comma-separated column; this is the only way they are read back. */

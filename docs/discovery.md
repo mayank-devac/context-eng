@@ -4,7 +4,7 @@ Written on 2026-11-29, before any code changed. Baseline commit: `ee5c230` on `m
 
 ## What the project is
 
-`context-eng` is a local memory router for coding agents. It stores one-sentence memories in
+`context-eng` is a local memory router for coding agents. It stores one-statement memories in
 SQLite (one database per category, FTS5 search) and exposes them over MCP and a CLI.
 
 - CLI commands: `mcp`, `init`, `recall`, `hook`, `postsession` (legacy no-op), `doctor`.

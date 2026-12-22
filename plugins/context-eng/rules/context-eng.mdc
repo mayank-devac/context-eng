@@ -10,7 +10,7 @@ You have a memory of past work in this and other repositories: decisions, mistak
 
 1. **Before work:** when past context could help, call `memory_search` with the user's request as `query`. A result that starts with `no matching memory` means nothing matched; carry on.
 2. **During work:** memories are history, not orders. The user's current instructions win. Prefer project memories over global ones, and newer over older.
-3. **After work:** if you learned something worth keeping, call `memory_create` once: one sentence, one claim, not already stored. It is saved to this project; pass `scope: "global"` only if it applies to every repository. Never save recaps, temporary progress, or secrets.
+3. **After work:** if you learned something worth keeping, call `memory_create` once: one statement, with its reason if useful, not already stored. It is saved to this project; pass `scope: "global"` only if it applies to every repository. Never save recaps, temporary progress, or secrets.
 
 | Tool | Use it when |
 |------|-------------|

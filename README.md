@@ -507,7 +507,7 @@ The terminal command itself does not install hooks. Use the prompt-box setup abo
 - Without the key, or when Jev fails or exceeds its 10-second request deadline (`DEFAULT_JEV_TIMEOUT_MS`, locked), the tool uses local lexical and exact-label retrieval.
 - At most 50 relevant contexts and approximately 4000 tokens are returned after a short retrieval mode/count line.
 
-Jev receives only the agent prompt and an array of memory-content strings; category, scope, importance, IDs, and other memory metadata stay local.
+For a search, Jev receives only the agent prompt and an array of memory-content strings; category, scope, importance, IDs, and other memory metadata stay local.
 
 ```mermaid
 sequenceDiagram
@@ -573,6 +573,24 @@ Run from a temporary `npx` or `pnpm dlx` cache (or on Windows), `init` writes `n
 node dist/cli-entry.js mcp --project /path/to/repo
 TYPESAFE_API_KEY= node dist/cli-entry.js mcp --project /path/to/repo
 ```
+
+### One statement per memory
+
+`memory_create` and `memory_edit` treat a new text by its estimated size:
+
+| Size | What happens |
+| --- | --- |
+| up to 250 tokens | Saved. Jev is not asked. |
+| 251 to 800 tokens | Jev is asked whether it is one statement. Yes saves it; no returns `NOT_ONE_STATEMENT`. |
+| over 800 tokens | Refused with `TOO_LONG`. |
+
+With no TypeSafe key, or when Jev is offline or fails, only the 800-token limit applies. The check sends the memory text and nothing else. To turn it off, set `CONTEXT_ENG_STATEMENT_CHECK=off` in the server's `env` (`environment` in OpenCode) in your app's MCP config, then restart the app:
+
+```json
+"env": { "CONTEXT_ENG_STATEMENT_CHECK": "off" }
+```
+
+`init` keeps this setting when you run it again. Any value other than `on` or `off` stops the server with an error.
 
 Which project the server uses:
 

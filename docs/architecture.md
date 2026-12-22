@@ -1,6 +1,6 @@
 # Architecture
 
-`context-eng` stores one-sentence memories in SQLite (one database per category, FTS5 search) and serves them to coding agents over MCP, a CLI, and prompt hooks. An optional TypeSafe "Jev" call scores search candidates; local FTS search is the fallback.
+`context-eng` stores one-statement memories in SQLite (one database per category, FTS5 search) and serves them to coding agents over MCP, a CLI, and prompt hooks. An optional TypeSafe "Jev" call scores search candidates; local FTS search is the fallback.
 
 ## Where to look first
 
@@ -64,6 +64,7 @@ host (Claude Code, Codex, Cursor, OpenCode)
 ### `src/retrieval/`: relevance
 - `retrieval.ts`: `RetrievalOutcome = local | evaluated | fallback{reason}`, shared by MCP search, CLI recall, the recall hook and `inspect`.
 - `typesafe.ts`: the Jev HTTP client (batches of 30, at most 90 candidates, validated scores) and `loadTypeSafeEvaluator()`.
+- `statement.ts`: asks Jev whether a new text of 251 to 800 tokens is one statement. `StatementVerdict = not-asked | one-statement | several-statements | unavailable`; only `several-statements` refuses the write.
 - `secrets.ts`: the OS keychain (optional timeout) and the hidden key prompt.
 - `inspect.ts`: the step-by-step report behind `inspect:search`.
 

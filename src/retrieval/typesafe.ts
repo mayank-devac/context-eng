@@ -14,7 +14,13 @@ export interface RelevanceEvaluator {
   evaluate(query: string, candidates: SearchHit[]): Promise<number[]>;
 }
 
-/** A Jev failure that should fall back to local search instead of failing the request. */
+/** Says how likely a text is one statement, from 0 (no) to 1 (yes). */
+export interface StatementJudge {
+  available(): boolean;
+  oneStatementProbability(content: string): Promise<number>;
+}
+
+/** A Jev failure that should fall back to the local path instead of failing the request. */
 export class TypeSafeError extends Error {
   override name = "TypeSafeError";
 }
@@ -25,7 +31,7 @@ interface TypeSafeOptions {
   timeoutMs?: number | undefined;
 }
 
-export class TypeSafeRelevanceEvaluator implements RelevanceEvaluator {
+export class TypeSafeRelevanceEvaluator implements RelevanceEvaluator, StatementJudge {
   private readonly apiKey: string;
   private readonly endpoint: string;
   private readonly fetcher: typeof fetch;
@@ -54,28 +60,39 @@ export class TypeSafeRelevanceEvaluator implements RelevanceEvaluator {
     return (await Promise.all(batches.map((batch) => this.evaluateBatch(query, batch)))).flat();
   }
 
-  private async evaluateBatch(query: string, batch: SearchHit[]): Promise<number[]> {
+  async oneStatementProbability(content: string): Promise<number> {
+    if (!this.available()) throw new TypeSafeError("TYPESAFE_API_KEY is not configured.");
+    const [probability] = await this.ask("one-statement check", statementRequest(content), ["one_statement"]);
+    return probability!;
+  }
+
+  private evaluateBatch(query: string, batch: SearchHit[]): Promise<number[]> {
+    return this.ask("relevance evaluation", jevRequest(query, batch), batch.map((_, index) => `context_${index}`));
+  }
+
+  /** One request; the noul answer of each question id, in order. `task` names the request in errors. */
+  private async ask(task: string, request: object, questionIds: readonly string[]): Promise<number[]> {
     const signal = AbortSignal.timeout(this.timeoutMs);
     try {
       const response = await this.fetcher(this.endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify(jevRequest(query, batch)),
+        body: JSON.stringify(request),
         signal,
       });
       if (!response.ok) {
-        throw new TypeSafeError(`TypeSafe relevance evaluation failed with HTTP ${response.status}.`);
+        throw new TypeSafeError(`TypeSafe ${task} failed with HTTP ${response.status}.`);
       }
       const body: unknown = await response.json().catch((error: unknown) => {
-        throw new TypeSafeError("TypeSafe relevance evaluation returned invalid JSON.", { cause: error });
+        throw new TypeSafeError(`TypeSafe ${task} returned invalid JSON.`, { cause: error });
       });
-      return jevScores(body, batch.length);
+      return nouls(task, body, questionIds);
     } catch (error) {
       if (signal.aborted) {
-        throw new TypeSafeError(`TypeSafe relevance evaluation timed out after ${this.timeoutMs}ms.`, { cause: error });
+        throw new TypeSafeError(`TypeSafe ${task} timed out after ${this.timeoutMs}ms.`, { cause: error });
       }
       if (error instanceof TypeSafeError) throw error;
-      throw new TypeSafeError(`TypeSafe relevance evaluation failed: ${errorMessage(error)}`, { cause: error });
+      throw new TypeSafeError(`TypeSafe ${task} failed: ${errorMessage(error)}`, { cause: error });
     }
   }
 }
@@ -109,16 +126,34 @@ function jevRequest(query: string, batch: readonly SearchHit[]) {
   };
 }
 
-/** Exactly `count` scores, each in [0, 1], or a TypeSafeError naming what is wrong. */
-function jevScores(body: unknown, count: number): number[] {
+/** Jev sees only the text, never its category, labels or project. */
+function statementRequest(content: string) {
+  return {
+    state: { memory: content },
+    model: "jev-latest",
+    questions: {
+      one_statement: {
+        type: "noul",
+        instructions: "Is `memory` one statement: a single claim, rule, decision or fact, with at most its own reasons, details or examples?",
+        criteria: {
+          true: "Everything in the memory explains, limits or illustrates one main claim.",
+          false: "The memory holds two or more claims that could change or be deleted separately, or it is a recap of several things.",
+        },
+      },
+    },
+  };
+}
+
+/** One number in [0, 1] per question id, or a TypeSafeError naming what is wrong. */
+function nouls(task: string, body: unknown, questionIds: readonly string[]): number[] {
   const answers = plainObject(body) ? body.answers : undefined;
-  if (!plainObject(answers)) throw new TypeSafeError("TypeSafe relevance evaluation returned an invalid response.");
-  return Array.from({ length: count }, (_, index) => {
-    const answer = answers[`context_${index}`];
+  if (!plainObject(answers)) throw new TypeSafeError(`TypeSafe ${task} returned an invalid response.`);
+  return questionIds.map((id) => {
+    const answer = answers[id];
     const score = plainObject(answer) && answer.type === "noul" ? answer.noul : undefined;
     // Written so NaN fails too.
     if (typeof score !== "number" || !(score >= 0 && score <= 1)) {
-      throw new TypeSafeError(`TypeSafe relevance evaluation omitted context_${index}.`);
+      throw new TypeSafeError(`TypeSafe ${task} omitted ${id}.`);
     }
     return score;
   });
