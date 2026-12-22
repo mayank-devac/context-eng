@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { isDirectory } from "../lib/fs.js";
 import path from "node:path";
 import {
@@ -43,13 +42,6 @@ export interface CreateResult {
   projectKey?: string;
 }
 
-export interface BindResult {
-  projectPath: string;
-  projectKey: string;
-  created: boolean;
-  maps: { global: string; project: string };
-}
-
 export interface CategoryListResult {
   global?: string[];
   project?: { projectPath: string; categories: string[] };
@@ -76,7 +68,7 @@ export interface EditInput {
 export type MemorySelector = string | { id?: string | undefined; line?: string | undefined };
 
 export interface EngineOptions {
-  /** Binds this project at open. Without it the engine starts unbound: global memory only, until bind(). */
+  /** The engine's project, for its whole life. Without it the engine is unbound: global memory only. */
   projectPath?: string;
   home?: string;
   /** false skips rewriting the map files at open (read-only recall). Mutations always rewrite them. */
@@ -112,7 +104,8 @@ interface Located extends Source {
 export class Engine {
   private readonly globalLayout: GlobalLayout;
   private readonly global: Store;
-  private binding: Binding = { kind: "unbound" };
+  /** Never changes, so a call that is still running can never end up in another project. */
+  private readonly binding: Binding;
 
   constructor(opts: EngineOptions = {}) {
     const g = globalLayoutFor(opts.home ?? contextHome());
@@ -123,9 +116,11 @@ export class Engine {
     });
     this.global = opened.store;
     try {
-      const migratedProject = opts.projectPath !== undefined &&
-        this.openProject(layoutFor(resolveProjectPath(opts.projectPath), g.home));
-      if (opts.refreshMaps !== false || opened.migrated || migratedProject) this.refreshMaps();
+      const project = opts.projectPath === undefined
+        ? undefined
+        : openProject(layoutFor(resolveProjectPath(opts.projectPath), g.home));
+      this.binding = project?.binding ?? { kind: "unbound" };
+      if (opts.refreshMaps !== false || opened.migrated || project?.migrated) this.refreshMaps();
     } catch (error) {
       this.close();
       throw error;
@@ -152,27 +147,13 @@ export class Engine {
     for (const store of this.stores()) closeStore(store);
   }
 
-  bind(projectPath: string): BindResult {
+  /** Where another project's memories live. Throws INVALID_PROJECT_PATH unless the path is a directory. */
+  layoutOf(projectPath: string): Layout {
     const resolved = resolveProjectPath(projectPath);
     if (!isDirectory(resolved)) {
       throw new EngineError("INVALID_PROJECT_PATH", `project path must be an existing directory: ${resolved}`);
     }
-    const layout = layoutFor(resolved, this.globalLayout.home);
-    const created = !existsSync(layout.projectCatalogDb);
-    if (this.binding.kind === "unbound" || this.binding.layout.projectKey !== layout.projectKey) {
-      if (this.binding.kind === "bound") {
-        closeStore(this.binding.store);
-        this.binding = { kind: "unbound" };
-      }
-      this.openProject(layout);
-      this.refreshMaps([this.bound().store]);
-    }
-    return {
-      projectPath: layout.projectPath,
-      projectKey: layout.projectKey,
-      created,
-      maps: { global: this.globalLayout.globalMapMd, project: layout.projectMapMd },
-    };
+    return layoutFor(resolved, this.globalLayout.home);
   }
 
   create(input: CreateInput): CreateResult {
@@ -311,17 +292,6 @@ export class Engine {
     return selectCandidates(search, sources.map(({ store, db }) => ({ db, scope: store.scope })), forJev);
   }
 
-  /** Returns whether a legacy database was migrated. */
-  private openProject(layout: Layout): boolean {
-    const owner = { scope: "project" as const, projectKey: layout.projectKey, projectPath: layout.projectPath };
-    const { store, migrated } = openStore(owner, layout.projectCatalogDb, layout.projectCategoriesDir, layout.projectDb, {
-      md: layout.projectMapMd,
-      json: layout.projectMapJson,
-    });
-    this.binding = { kind: "bound", layout, store };
-    return migrated;
-  }
-
   private bound(message = UNBOUND): Extract<Binding, { kind: "bound" }> {
     if (this.binding.kind === "unbound") throw new EngineError("PROJECT_NOT_BOUND", message);
     return this.binding;
@@ -423,6 +393,15 @@ export class Engine {
     this.refreshMaps([store]);
     return toMemory(next, store.scope);
   }
+}
+
+function openProject(layout: Layout): { binding: Binding; migrated: boolean } {
+  const owner = { scope: "project" as const, projectKey: layout.projectKey, projectPath: layout.projectPath };
+  const { store, migrated } = openStore(owner, layout.projectCatalogDb, layout.projectCategoriesDir, layout.projectDb, {
+    md: layout.projectMapMd,
+    json: layout.projectMapJson,
+  });
+  return { binding: { kind: "bound", layout, store }, migrated };
 }
 
 function openStore(

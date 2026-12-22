@@ -55,7 +55,7 @@ New `preference` and `workflow` memories, and memories in custom categories, sta
 - `dist/cli-entry.js` is written into users' MCP configs and hooks. Never move or rename `src/cli-entry.ts`.
 - Runtime code reads templates from `system_prompts/` (shipped in the npm package). Resolve them through `packageRoot()` in `src/lib/package-root.ts`, never with a relative `new URL("../…")`.
 - The live branch is `master`. Local `main` is a stale September branch; leave it alone.
-- Only the MCP server guesses a project (`src/mcp/project-binder.ts`: the client's only MCP root, else the git top-level, never the home folder). The engine never does. A new MCP tool that reads project memory must `await binder.prepare(projectPath, scope)` first.
+- Only the MCP server guesses a project (`src/mcp/project-binder.ts`: the client's only MCP root, else the git top-level, never the home folder). The engine never does. A new MCP tool must use the engine that `await binder.engineFor(projectPath, scope)` returns, never a shared one: an engine keeps one project for its whole life, so parallel calls cannot mix projects.
 - A test that starts the MCP server without `--project` must give it a `cwd` outside any git repository, or auto-bind binds this repo.
 - Each CLI command refuses flags it does not accept. A new flag goes into `ACCEPTS` in `src/cli/commands.ts`; check that every launch command the installers write (`mcp`, `hook …`, `postsession …`) still parses.
 - A per-host fact goes into `HOST_SPECS` (`src/hosts/specs.ts`), never an `id === "codex"` check.

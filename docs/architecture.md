@@ -49,12 +49,12 @@ host (Claude Code, Codex, Cursor, OpenCode)
 - `inspect-cli.ts`: the developer-only `npm run inspect:search`.
 
 ### `src/mcp/`: MCP server
-- `server.ts`: the nine `memory_*` tools (zod schemas, short descriptions). Every tool that reads project memory first awaits `binder.prepare(...)`.
+- `server.ts`: the nine `memory_*` tools (zod schemas, short descriptions). Every tool works on the engine that `binder.engineFor(...)` returns for that call.
 - `bind-decision.ts`: pure `decideAutoBinding(facts) → root | git | none{reason}`.
-- `project-binder.ts`: gathers those facts once per server (MCP roots, the git top-level) and binds the engine. An explicit `projectPath` or `memory_bind` always wins; the home folder is never bound.
+- `project-binder.ts`: gathers those facts once per server (MCP roots, the git top-level) and picks the engine each call uses: one `Engine` per project, kept open until the server closes. An explicit `projectPath` or `memory_bind` always wins; the home folder is never bound.
 
 ### `src/memory/`: storage and search
-- `engine.ts`: the `Engine` class. Its project binding is one union, `unbound | bound{layout, store}`.
+- `engine.ts`: the `Engine` class. Its project is fixed when it opens and is one union, `unbound | bound{layout, store}`.
 - `search.ts`: input validation (`normalizeSearch`), candidate selection (FTS, hint labels, typo retry, fill), sorting and budgets.
 - `db.ts`: schema, row helpers, and the once-per-database millisecond→second repair (`PRAGMA user_version`).
 - `migrate.ts`: copies the v1 single-file database into per-category databases, once; idempotent.

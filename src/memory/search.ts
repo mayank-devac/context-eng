@@ -31,7 +31,6 @@ export type EngineErrorCode =
   | "NOT_STAGING"
   | "INVALID_PROJECT_PATH"
   | "PROJECT_NOT_BOUND"
-  | "PROJECT_CHANGED"
   | "INVALID_IMPORTANCE";
 
 export class EngineError extends Error {

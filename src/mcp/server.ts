@@ -55,7 +55,7 @@ const ConfirmNewCategorySchema = z
   .boolean()
   .optional()
   .describe("Set true only when retrying after NEAR_CATEGORY, to create the new category anyway.");
-const ONE_STATEMENT = `One statement, at most about ${MAX_TOKENS} tokens (600 words). Its reason or an example may follow. If two parts could change separately, save two memories. Over ${STATEMENT_CHECK_TOKENS} tokens, a model may check this and refuse with NOT_ONE_STATEMENT.`;
+const ONE_STATEMENT = `One statement, at most about ${MAX_TOKENS} tokens. Its reason or an example may follow. If two parts could change separately, save two memories. Over ${STATEMENT_CHECK_TOKENS} tokens, a model may check this and refuse with NOT_ONE_STATEMENT.`;
 
 /** Names one memory for promote, demote and delete. */
 const TARGET_SHAPE = {
@@ -171,27 +171,18 @@ export type ServerOptions = Partial<BinderOptions> & {
 export type Jev = RelevanceEvaluator & StatementJudge;
 type PendingEvaluator = Jev | Promise<Jev>;
 
-export function createServer(engine: Engine, evaluator: PendingEvaluator, options: ServerOptions = {}): McpServer {
+export function createServer(initial: Engine, evaluator: PendingEvaluator, options: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "context-eng", version: packageVersion() });
-  const binder = new ProjectBinder(engine, server.server, {
+  const binder = new ProjectBinder(initial, server.server, {
     cwd: options.cwd ?? process.cwd(),
     home: options.home ?? os.homedir(),
     log: options.log ?? ((line) => process.stderr.write(`${line}\n`)),
   });
 
-  /** Runs a synchronous write after the check. The project must not change while Jev answers. */
-  const writeChecked = async <T>(content: string | undefined, write: () => T): Promise<T> => {
-    if (content === undefined) return write();
-    const project = engine.projectPath;
-    await requireOneStatement(content, async () => evaluator, options.statementCheck ?? "on");
-    if (engine.projectPath !== project) {
-      throw new EngineError(
-        "PROJECT_CHANGED",
-        "the bound project changed while this memory was being checked; nothing was saved. Bind the right project and retry.",
-      );
-    }
-    return write();
-  };
+  server.server.onclose = () => binder.close();
+
+  const checkStatement = (content: string) =>
+    requireOneStatement(content, async () => evaluator, options.statementCheck ?? "on");
 
   server.registerTool(
     "memory_search",
@@ -240,7 +231,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
     },
     ({ projectPath, ...input }) =>
       textReply(async () => {
-        await binder.prepare(projectPath, input.filters?.scope);
+        const engine = await binder.engineFor(projectPath, input.filters?.scope);
         return renderMemoryContext(await retrieveMemories(engine, input, await evaluator), engine.projectPath);
       }),
   );
@@ -265,8 +256,9 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
     },
     ({ projectPath, scope, ...fields }) =>
       jsonReply(async () => {
-        await binder.prepare(projectPath, scope);
-        return writeChecked(fields.content, () => engine.create({ ...fields, scope: createScope(engine, scope) }));
+        const engine = await binder.engineFor(projectPath, scope);
+        await checkStatement(fields.content);
+        return engine.create({ ...fields, scope: createScope(engine, scope) });
       }, "memory_create"),
   );
 
@@ -290,8 +282,9 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
     },
     ({ currentCategory, id, ...patch }) =>
       jsonReply(async () => {
-        await binder.prepare(undefined, "both");
-        return writeChecked(patch.content, () => engine.edit(currentCategory, id, patch));
+        const engine = await binder.engineFor(undefined, "both");
+        if (patch.content !== undefined) await checkStatement(patch.content);
+        return engine.edit(currentCategory, id, patch);
       }, "memory_edit"),
   );
 
@@ -308,7 +301,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
     },
     ({ projectPath, scope }) =>
       jsonReply(async () => {
-        await binder.prepare(projectPath, scope);
+        const engine = await binder.engineFor(projectPath, scope);
         return engine.listCategoryNames(scope);
       }),
   );
@@ -327,7 +320,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
     },
     ({ projectPath, scope = "both" }) =>
       jsonReply(async () => {
-        await binder.prepare(projectPath, scope);
+        const engine = await binder.engineFor(projectPath, scope);
         return mapWithPaths(engine, scope);
       }),
   );
@@ -343,7 +336,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
         projectPath: z.string().describe("Existing project folder, absolute or `.`."),
       },
     },
-    ({ projectPath }) => jsonReply(async () => engine.bind(projectPath)),
+    ({ projectPath }) => jsonReply(async () => binder.bind(projectPath)),
   );
 
   for (const tool of STAGING_TOOLS) {
@@ -357,7 +350,7 @@ export function createServer(engine: Engine, evaluator: PendingEvaluator, option
       },
       ({ category, ...target }) =>
         jsonReply(async () => {
-          await binder.prepare(undefined, "both");
+          const engine = await binder.engineFor(undefined, "both");
           return tool.run(engine, category, target);
         }),
     );

@@ -40,6 +40,7 @@ Why the code is the way it is. Rules for agents live in `CLAUDE.md` / `AGENTS.md
 
 ## Memory (2026-11-29, overhaul phase 1)
 
+- **An engine never changes project** (2026-12-22). One engine used to switch projects through `bind()`, and every MCP call shared it, so two parallel calls could write to, or search, each other's project. The binding is now `readonly` and `ProjectBinder` hands each call the engine of its own project. Serializing the calls was the alternative; it would have made every call wait for a slow Jev answer.
 - **Engine binding is one union** (`unbound | bound{layout, store}`). Two nullable fields allowed "layout without catalog".
 - **The millisecond→second timestamp repair runs once per database** (`PRAGMA user_version`), not as a full-table `UPDATE` on every open.
 - **Legacy migration writes in place and is idempotent** (rows `OR IGNORE`, catalog written last) instead of copying through a temp folder. A failed run is invisible and the next open finishes it.
@@ -66,7 +67,7 @@ Why the code is the way it is. Rules for agents live in `CLAUDE.md` / `AGENTS.md
 - **`init --prompt-reframe manual|off` installs the prompt-reframe skill plus a manual `prompt-enhance` hook** (2026-12-07). The hook fires only when a prompt starts with the skill's command and tells the model to return the rewrite, not run it. Its runtime (`prompt-enhance.ts`) is apart from the installer so the per-prompt hook loads no SQLite; the installer shares `installPromptHook` with recall, and both hooks share `prompt-event.ts`, so there is one copy of event parsing, command matching, ownership and duplicate-scope rules. It needs no `--project`, since it reads only the prompt. OpenCode gets a command instead.
 - **`init --recall manual|automatic|off` manages the prompt hook on its own**, separate from MCP setup. It writes a durable runtime path and keeps unrelated host settings.
 
-- **One statement per memory, not one sentence** (2026-12-22). Punctuation cannot count statements: `e.g. KindView` was refused, while "use X and prefer Y" passed as one. The calling agent judges short texts. From 251 to 800 tokens Jev is asked, and only its no refuses the memory; with no key, offline or on any Jev failure the 800-token limit is the only check. `CONTEXT_ENG_STATEMENT_CHECK=off` turns the question off. It is an environment variable because `init` keeps a server's `env`. The engine stays synchronous: `mcp/server.ts` asks before the write, and refuses with `PROJECT_CHANGED` if another call switched projects meanwhile.
+- **One statement per memory, not one sentence** (2026-12-22). Punctuation cannot count statements: `e.g. KindView` was refused, while "use X and prefer Y" passed as one. The calling agent judges short texts. From 251 to 800 tokens Jev is asked, and only its no refuses the memory; with no key, offline or on any Jev failure the 800-token limit is the only check. `CONTEXT_ENG_STATEMENT_CHECK=off` turns the question off. It is an environment variable because `init` keeps a server's `env`. The engine stays synchronous: `mcp/server.ts` asks before the write.
 
 ## Files and errors
 

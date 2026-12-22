@@ -122,7 +122,7 @@ Jev answers **Noul** (0–1 yes-probability), not a nuance score. Gate is strict
 
 ## Write
 
-Content: one statement; its reason or an example may follow. If two parts could change separately, save two memories. Over ~250 tokens, Jev also checks this when it is available; a no → `NOT_ONE_STATEMENT`. Whitespace collapsed. Empty → `EMPTY_CONTENT`. Over ~800 tokens (600 words) → `TOO_LONG`.
+Content: one statement; its reason or an example may follow. If two parts could change separately, save two memories. A long text may be checked by Jev; a no → `NOT_ONE_STATEMENT`. Whitespace collapsed. Empty → `EMPTY_CONTENT`. Too long → `TOO_LONG`. The sizes are in the `memory_create` tool description.
 
 Labels: `subject` one value; `topics` / `tags` / `links` ≤10, each ≤64. `importance` 0–1, default 0.5.
 
@@ -150,9 +150,8 @@ Delete requires `chat_id === staging`. Promoted → `NOT_STAGING` (“use memory
 | `INVALID_SORT`         | `by` or `order` not in the allowed set                                                                            |
 | `INVALID_IMPORTANCE`   | not a number in 0–1                                                                                               |
 | `EMPTY_CONTENT`        | content empty after trim                                                                                          |
-| `TOO_LONG`             | content over 800 tokens                                                                                           |
-| `NOT_ONE_STATEMENT`    | a text over 250 tokens reads as several statements; save each as its own memory, or shorten it                    |
-| `PROJECT_CHANGED`      | the bound project changed while a long text was being checked; nothing was saved, so retry                        |
+| `TOO_LONG`             | content over the size limit                                                                                       |
+| `NOT_ONE_STATEMENT`    | a long text reads as several statements; save each as its own memory, or shorten it                               |
 | `NOT_FOUND`            | id or line missing (in that category, when one is given)                                                          |
 | `AMBIGUOUS_LINE`       | line text matches more than one memory                                                                            |
 | `LINE_ID_MISMATCH`     | id and line were both sent and are not the same memory                                                            |

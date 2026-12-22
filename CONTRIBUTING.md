@@ -69,7 +69,7 @@ The full list is in [CLAUDE.md](CLAUDE.md) under "Engineering rules". The short 
 - **Per-host fact** (config path, rules file): add it to `HOST_SPECS` in `src/hosts/specs.ts`, never as an `id === "codex"` check.
 - **Templates:** resolve `system_prompts/` through `packageRoot()` (`src/lib/package-root.ts`), never with a relative `new URL("../…")`.
 - **Don't move `src/cli-entry.ts`.** `dist/cli-entry.js` is written into users' MCP configs and hooks.
-- **MCP tools that read project memory** must `await binder.prepare(projectPath, scope)` first.
+- **MCP tools that read project memory** must use the engine returned by `await binder.engineFor(projectPath, scope)`.
 - **Tests that start the MCP server without `--project`** must use a `cwd` outside any git repo, or it binds this repo.
 - **Paths under a symlinked home:** compare real paths (`resolveProjectPath`), not strings.
 - **`??` treats JSON `null` as missing.** Use `!== undefined` when `null` must count.

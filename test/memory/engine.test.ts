@@ -141,8 +141,8 @@ describe("category databases", () => {
   });
 });
 
-describe("deferred project binding", () => {
-  it("allows global memory but rejects project access until an explicit bind", () => {
+describe("engine without a project", () => {
+  it("allows global memory but rejects project access", () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "ce-unbound-home-"));
     const engine = new Engine({ home });
     try {
@@ -178,17 +178,6 @@ describe("deferred project binding", () => {
       expectCode(() => engine.demote("instruction", global.memory.id), "PROJECT_NOT_BOUND");
       expectCode(() => engine.delete("instruction", global.memory.id), "PROJECT_NOT_BOUND");
       expect(existsSync(path.join(home, "projects"))).toBe(false);
-
-      engine.bind(resolveProjectPath());
-      expect(engine.projectPath).toBe(resolveProjectPath());
-      const bound = engine.create({
-        scope: "project",
-        category: "decision",
-        content: "Use the explicitly bound project memory.",
-      });
-      expect(
-        engine.search({ query: "bound project", filters: { scope: "project" } }).hits.map((hit) => hit.id),
-      ).toContain(bound.memory.id);
     } finally {
       engine.close();
       rmSync(home, { recursive: true, force: true });
@@ -781,13 +770,14 @@ describe("legacy migration and project binding", () => {
       category: "decision",
       content: "Alpha project memory.",
     });
-    context.engine.bind(other);
-    const beta = context.engine.create({
-      scope: "project",
-      category: "decision",
-      content: "Beta project memory.",
-    });
-    expect(context.engine.search({ query: "beta", categories: ["decision"] }).hits.map((hit) => hit.id)).toContain(beta.memory.id);
-    expect(context.engine.search({ query: "alpha", categories: ["decision"] }).hits.map((hit) => hit.id)).not.toContain(alpha.memory.id);
+    const otherEngine = new Engine({ home: context.home, projectPath: other });
+    try {
+      const beta = otherEngine.create({ scope: "project", category: "decision", content: "Beta project memory." });
+      const found = (query: string) => otherEngine.search({ query, categories: ["decision"] }).hits.map((hit) => hit.id);
+      expect(found("beta")).toContain(beta.memory.id);
+      expect(found("alpha")).not.toContain(alpha.memory.id);
+    } finally {
+      otherEngine.close();
+    }
   });
 });
