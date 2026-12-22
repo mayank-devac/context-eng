@@ -230,8 +230,11 @@ type McpPlan = { file: string } & ({ entry: "same" } | { entry: "missing" | "dif
 function jsonPlan(file: string, server: JsonObject): McpPlan {
   const text = readOptional(file);
   const entry = mcpServerEntry(text);
-  if (isDeepStrictEqual(entry, server)) return { file, entry: "same" };
-  return { file, entry: entry === undefined ? "missing" : "different", next: upsertMcpJson(text, server) };
+  // Only the launch is init's; settings such as env belong to the user. A remote entry shares nothing with a launch.
+  const local = plainObject(entry) && typeof entry.command === "string" ? entry : {};
+  const merged = { ...local, ...server };
+  if (isDeepStrictEqual(entry, merged)) return { file, entry: "same" };
+  return { file, entry: entry === undefined ? "missing" : "different", next: upsertMcpJson(text, merged) };
 }
 
 function codexPlan(file: string, launch: McpLaunch): McpPlan {

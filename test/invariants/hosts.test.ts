@@ -10,7 +10,7 @@ import {
   MARKER_END, MARKER_START, POSTSESSION_OWNER, POSTSESSION_OWNER_FLAG, RECALL_OWNER, RECALL_OWNER_FLAG,
   PROMPT_REFRAME_OWNER,
 } from "../../src/constants/strings.js";
-import { upsertCodexServer, upsertMcpJson, upsertOpencodeJson } from "../../src/hosts/harness.js";
+import { installHosts, upsertCodexServer, upsertMcpJson, upsertOpencodeJson } from "../../src/hosts/harness.js";
 import { installPromptReframe, installRecallHooks, mergeCommandHookConfig } from "../../src/hosts/hook-install.js";
 import { installOpencodeCommand } from "../../src/hosts/opencode.js";
 import type { FileOps } from "../../src/hosts/owned-files.js";
@@ -254,5 +254,32 @@ describe("invariant 10: config edits keep unrelated keys", () => {
         expect(kept.slice(0, prompt.length)).toEqual(prompt);
         expect(kept.length).toBe(prompt.length + (install ? 1 : 0));
       }));
+  });
+});
+
+describe("replacing a JSON host's server launch keeps the user's settings on that server", () => {
+  const configs = { claude: ".claude.json", cursor: ".cursor/mcp.json" } as const;
+
+  it("changes only the launch, and a rerun changes nothing, for any settings", async () => {
+    const settingsArb = fc.dictionary(name.filter((key) => !["command", "args", "type", "url"].includes(key)), json, { maxKeys: 3 });
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom("claude" as const, "cursor" as const), settingsArb, fc.dictionary(name, name, { maxKeys: 3 }),
+        async (id, settings, env) => {
+          const home = tempDir();
+          const file = path.join(home, configs[id]);
+          mkdirSync(path.dirname(file), { recursive: true });
+          const kept = JSON.parse(JSON.stringify({ ...settings, env })) as Record<string, unknown>;
+          writeFileSync(file, JSON.stringify({ mcpServers: { "context-eng": { ...kept, command: "old", args: ["mcp"] } } }));
+          const run = () => installHosts({
+            home, hits: [{ id, installed: true, via: "test" }], selected: [id],
+            hasCommand: () => true, confirmReplace: () => true,
+          });
+          expect((await run()).hosts[0]).toMatchObject({ status: "written" });
+          const config = JSON.parse(readOptional(file)!) as { mcpServers: Record<string, Record<string, unknown>> };
+          expect(config.mcpServers["context-eng"]).toMatchObject(kept);
+          expect(config.mcpServers["context-eng"]!.command).not.toBe("old");
+          expect((await run()).hosts[0]).toMatchObject({ status: "unchanged" });
+        }),
+    );
   });
 });
