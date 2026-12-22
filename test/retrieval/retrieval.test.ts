@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { MAX_JEV_EVALUATE_COUNT } from "../../src/constants/limits.js";
 import {
   NOT_RELEVANT_MESSAGE,
   TOO_LARGE_TO_EVALUATE_MESSAGE,
   relevanceOutcome,
   renderMemoryContext,
 } from "../../src/retrieval/retrieval.js";
-import { MAX_JEV_EVALUATE_COUNT } from "../../src/memory/categories.js";
 import { TypeSafeError, type RelevanceEvaluator } from "../../src/retrieval/typesafe.js";
 import { gate, hit, hits, searchResult } from "./fixtures.js";
 

@@ -13,3 +13,8 @@ export const RECALL_OWNER_FLAG = "--context-eng-recall";
 export const POSTSESSION_OWNER_FLAG = "--context-eng-postsession";
 export const PROMPT_REFRAME_OWNER = "context-eng:prompt-reframe";
 export const PROMPT_ENHANCE_OWNER_FLAG = "--context-eng-prompt-enhance";
+
+// Environment variables the user can set.
+export const HOME_ENV = "CONTEXT_ENG_HOME";
+export const PROJECT_ENV = "CONTEXT_ENG_PROJECT";
+export const STATEMENT_CHECK_ENV = "CONTEXT_ENG_STATEMENT_CHECK";

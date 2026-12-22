@@ -20,7 +20,7 @@ export function runPostsessionHook(): void {
   process.stdout.write("{}\n");
 }
 
-export interface PostsessionInstallOptions extends ScopeOptions { harness: RecallHarness; enabled: boolean }
+interface PostsessionInstallOptions extends ScopeOptions { harness: RecallHarness; enabled: boolean }
 
 function projectBinding({ harness, scope }: PostsessionInstallOptions): string {
   return scope === "project"

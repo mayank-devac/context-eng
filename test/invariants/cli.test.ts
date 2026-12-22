@@ -1,11 +1,11 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { MAX_CONTEXT_TOKENS } from "../../src/constants/limits.js";
 import { parseCommand } from "../../src/cli/commands.js";
 import { checkSpawnDepth, DEPTH_VARIABLE, MAX_DEPTH } from "../../src/cli/spawn-guard.js";
 import { planPromptEnhance, promptEnhanceHook } from "../../src/hosts/prompt-enhance.js";
 import { afterSkillCommand, skillCommand, type HookSkill } from "../../src/hosts/prompt-event.js";
 import {
-  MAX_CONTEXT_TOKENS,
   planRecall,
   recallContext,
   renderRecallContext,

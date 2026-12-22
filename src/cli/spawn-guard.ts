@@ -9,7 +9,7 @@
 export const DEPTH_VARIABLE = "CONTEXT_ENG_DEPTH";
 export const MAX_DEPTH = 3;
 
-export type SpawnCheck =
+type SpawnCheck =
   | { ok: true; nextDepth: string }
   | { ok: false; message: string };
 

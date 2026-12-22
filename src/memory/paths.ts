@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { HOME_ENV, PROJECT_ENV } from "../constants/strings.js";
 import { isDirectory } from "../lib/fs.js";
 
-const HOME_ENV = "CONTEXT_ENG_HOME";
-const PROJECT_ENV = "CONTEXT_ENG_PROJECT";
 
 export function contextHome(): string {
   const override = process.env[HOME_ENV];

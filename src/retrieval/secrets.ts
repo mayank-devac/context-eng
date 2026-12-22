@@ -8,7 +8,7 @@ export interface SecretStore {
   set(secret: string): Promise<void>;
 }
 
-export type TypeSafeKeyStatus = "present" | "saved" | "skipped";
+type TypeSafeKeyStatus = "present" | "saved" | "skipped";
 
 export async function openOsKeychain(): Promise<SecretStore> {
   try {

@@ -1,15 +1,19 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { MAX_HITS, MAX_JEV_CANDIDATES, MAX_READ_TOKENS } from "../../src/memory/categories.js";
+import {
+  MAX_HITS,
+  MAX_JEV_CANDIDATES,
+  MAX_JEV_EVALUATE_COUNT,
+  MAX_READ_TOKENS,
+  RELEVANCE_THRESHOLD,
+} from "../../src/constants/limits.js";
 import {
   NOT_RELEVANT_MESSAGE,
-  RELEVANCE_THRESHOLD,
   TOO_LARGE_TO_EVALUATE_MESSAGE,
   relevanceOutcome,
   renderMemoryContext,
 } from "../../src/retrieval/retrieval.js";
 import { loadTypeSafeApiKey } from "../../src/retrieval/secrets.js";
-import { MAX_JEV_EVALUATE_COUNT } from "../../src/memory/categories.js";
 import { TypeSafeError, TypeSafeRelevanceEvaluator } from "../../src/retrieval/typesafe.js";
 import { fakeJev, gate, hit, searchResult } from "../retrieval/fixtures.js";
 

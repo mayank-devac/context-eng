@@ -19,7 +19,7 @@
 | Search ranking and filters | `src/memory/search.ts` |
 | The SQLite schema | `src/memory/db.ts` |
 | Jev scoring and the local fallback | `src/retrieval/retrieval.ts`, `src/retrieval/typesafe.ts` |
-| A limit (max hits, tokens, Jev batch size) | `src/memory/categories.ts` |
+| A limit (max hits, tokens, Jev batch size) | `src/constants/limits.ts` |
 | Prompt text agents read | `system_prompts/` (shared copies are synced; see README "Prompt files") |
 
 ## How a request flows
@@ -59,12 +59,12 @@ host (Claude Code, Codex, Cursor, OpenCode)
 - `db.ts`: schema, row helpers, and the once-per-database millisecond→second repair (`PRAGMA user_version`).
 - `migrate.ts`: copies the v1 single-file database into per-category databases, once; idempotent.
 - `map.ts`: the `map.md` / `map.json` summaries, written atomically.
-- `categories.ts`, `paths.ts`, `text.ts`, `tokens.ts`: limits, folder layout, text helpers, token estimate.
+- `categories.ts`, `paths.ts`, `text.ts`, `tokens.ts`: category names, folder layout, text helpers, token estimate.
 
 ### `src/retrieval/`: relevance
 - `retrieval.ts`: `RetrievalOutcome = local | evaluated | fallback{reason}`, shared by MCP search, CLI recall, the recall hook and `inspect`.
 - `typesafe.ts`: the Jev HTTP client (batches of 30, at most 90 candidates, validated scores) and `loadTypeSafeEvaluator()`.
-- `statement.ts`: asks Jev whether a new text of 251 to 800 tokens is one statement. `StatementVerdict = not-asked | one-statement | several-statements | unavailable`; only `several-statements` refuses the write.
+- `statement.ts`: asks Jev whether a new text of 251 to 800 tokens is one statement. Only a clear no refuses the write.
 - `secrets.ts`: the OS keychain (optional timeout) and the hidden key prompt.
 - `inspect.ts`: the step-by-step report behind `inspect:search`.
 
@@ -81,7 +81,8 @@ host (Claude Code, Codex, Cursor, OpenCode)
 
 ### `src/lib/` and `src/constants/`
 - `lib/fs.ts` (`readOptional`: only `ENOENT` is "missing"; `writeConfigAtomically`), `lib/errors.ts` (`errorMessage`, `assertNever`), `lib/json-config.ts` (JSON/JSONC object parsing), `lib/package-root.ts` (`packageRoot()`, `promptPath()` for `system_prompts/`).
-- `constants/strings.ts`: markers, owner tags and the package name that several folders share.
+- `constants/limits.ts`: every size, count, threshold and timeout.
+- `constants/strings.ts`: environment variable names, markers, owner tags and the package name that several folders share.
 
 ## Explicit state models
 

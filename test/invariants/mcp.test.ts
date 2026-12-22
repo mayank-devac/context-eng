@@ -2,8 +2,8 @@ import fc from "fast-check";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_MEMORY_TOKENS, STATEMENT_CHECK_TOKENS } from "../../src/constants/limits.js";
 import type { Jev } from "../../src/mcp/server.js";
-import { MAX_TOKENS, STATEMENT_CHECK_TOKENS } from "../../src/memory/categories.js";
 import { approxTokens } from "../../src/memory/tokens.js";
 import { readStatementCheck } from "../../src/retrieval/statement.js";
 import { TypeSafeError } from "../../src/retrieval/typesafe.js";
@@ -80,10 +80,10 @@ describe("one-statement check on memory writes", () => {
             }
             const result = await server.call(`memory_${tool}`, args);
 
-            const isLong = tokens > STATEMENT_CHECK_TOKENS && tokens <= MAX_TOKENS;
+            const isLong = tokens > STATEMENT_CHECK_TOKENS && tokens <= MAX_MEMORY_TOKENS;
             const shouldAsk = setting === "on" && isLong && state.kind !== "no-key";
             const refused = shouldAsk && state.kind === "answers" && state.probability <= 0.5;
-            const error = tokens > MAX_TOKENS ? "TOO_LONG" : refused ? "NOT_ONE_STATEMENT" : undefined;
+            const error = tokens > MAX_MEMORY_TOKENS ? "TOO_LONG" : refused ? "NOT_ONE_STATEMENT" : undefined;
             expect(asked).toEqual(shouldAsk ? [content] : []);
             expect(result.isError).toBe(error !== undefined);
             if (error !== undefined) expect(result.text).toContain(error);

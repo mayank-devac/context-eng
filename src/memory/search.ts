@@ -5,11 +5,8 @@ import {
   MAX_JEV_EVALUATE_COUNT,
   MAX_READ_TOKENS,
   MAX_SEARCH_CATEGORIES,
-  canonicalCategory,
-  type Category,
-  type Scope,
-  type ScopeChoice,
-} from "./categories.js";
+} from "../constants/limits.js";
+import { canonicalCategory, type Category, type Scope, type ScopeChoice } from "./categories.js";
 import { nowSeconds, toMemory, type Db, type Memory, type MemoryRow } from "./db.js";
 import { buildFtsQuery, correctTypoQuery, keywords, lexicalQueryTerms, normalizeLabel, normalizeLabels } from "./text.js";
 
@@ -48,18 +45,18 @@ export interface SearchHit extends Memory {
   score: number;
 }
 
-export type MatchMode = "any" | "all";
-export interface ListFilter {
+type MatchMode = "any" | "all";
+interface ListFilter {
   values: string[];
   match?: MatchMode | undefined;
 }
-export interface TimeFilter {
+interface TimeFilter {
   field?: "created" | "updated" | undefined;
   preset?: "this_week" | "this_month" | undefined;
   from?: string | undefined;
   to?: string | undefined;
 }
-export interface SearchFilters {
+interface SearchFilters {
   scope?: ScopeChoice | undefined;
   includeStaging?: boolean | undefined;
   minImportance?: number | undefined;
@@ -69,13 +66,13 @@ export interface SearchFilters {
   links?: ListFilter | undefined;
   time?: TimeFilter | undefined;
 }
-export interface SearchHints {
+interface SearchHints {
   topics?: string[] | undefined;
   tags?: string[] | undefined;
   links?: string[] | undefined;
   categories?: Category[] | undefined;
 }
-export interface SearchSort {
+interface SearchSort {
   by: "relevance" | "updated" | "created" | "importance";
   order?: "asc" | "desc" | undefined;
 }
@@ -106,7 +103,7 @@ export interface SearchResult {
   };
 }
 
-export type RetrievalChannel = "all" | "fts" | "labels" | "typo" | "fill";
+type RetrievalChannel = "all" | "fts" | "labels" | "typo" | "fill";
 
 export interface SearchCandidate {
   hit: SearchHit;
@@ -123,13 +120,13 @@ export interface SearchDebugSnapshot {
 }
 
 /** One category database to read, and the scope its rows belong to. */
-export interface SearchSource {
+interface SearchSource {
   db: Db;
   scope: Scope;
 }
 
 /** Search input after validation. `categories` undefined means every category in `scopes`. */
-export interface NormalizedSearch {
+interface NormalizedSearch {
   query: string;
   categories: string[] | undefined;
   filters: SearchFilters;

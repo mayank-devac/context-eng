@@ -4,13 +4,10 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { MAX_FILTER_VALUE_LENGTH, MAX_HITS, MAX_MEMORY_TOKENS, MAX_READ_TOKENS } from "../../src/constants/limits.js";
 import {
   AUTO_PROMOTE,
   CATEGORIES,
-  MAX_FILTER_VALUE_LENGTH,
-  MAX_HITS,
-  MAX_READ_TOKENS,
-  MAX_TOKENS,
   canonicalCategory,
   displayCategory,
   isCategory,
@@ -368,11 +365,11 @@ describe("one statement per memory: the length limit is the only content check",
 
   it("refuses a text exactly when it is over the limit, and stores nothing then", () => {
     fc.assert(
-      fc.property(fc.integer({ min: 1, max: MAX_TOKENS * 2 }), (words) =>
+      fc.property(fc.integer({ min: 1, max: MAX_MEMORY_TOKENS * 2 }), (words) =>
         withEngine((engine) => {
           const content = Array.from({ length: words }, () => "word").join(" ");
           const create = () => engine.create({ scope: "project", category: "mistake", content });
-          if (approxTokens(content) <= MAX_TOKENS) {
+          if (approxTokens(content) <= MAX_MEMORY_TOKENS) {
             expect(create().memory.content).toBe(content);
             return;
           }

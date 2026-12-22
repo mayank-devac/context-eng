@@ -1,17 +1,17 @@
+import { MAX_JEV_EVALUATE_COUNT, RELEVANCE_THRESHOLD } from "../constants/limits.js";
 import type { Engine } from "../memory/engine.js";
-import { MAX_JEV_EVALUATE_COUNT } from "../memory/categories.js";
 import { round, type SearchCandidate, type SearchHit, type SearchInput, type SearchResult } from "../memory/search.js";
-import { RELEVANCE_THRESHOLD, relevanceOutcome, type Evaluated, type RelevantSearchResult } from "./retrieval.js";
+import { relevanceOutcome, type Evaluated, type RelevantSearchResult } from "./retrieval.js";
 import type { RelevanceEvaluator } from "./typesafe.js";
 
-export interface SearchInspectionCandidate extends SearchCandidate {
+interface SearchInspectionCandidate extends SearchCandidate {
   position: number;
 }
 
 type JevDecision = { position: number; id: string; score?: number; decision: "kept" | "rejected" | "budgeted_out" | "not_evaluated" };
 
 /** Printed as-is by `inspect:search --json`, so the field names and order are its output format. */
-export interface SearchInspectionReport {
+interface SearchInspectionReport {
   input: SearchInput;
   result: SearchResult;
   eligible: SearchHit[];

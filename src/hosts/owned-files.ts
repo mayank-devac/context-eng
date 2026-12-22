@@ -25,7 +25,7 @@ export interface ScopeOptions {
 /** `content: null` removes the file. */
 interface FileChange { file: string; content: string | null }
 
-export interface OwnedInstall {
+interface OwnedInstall {
   enabled: boolean;
   /** Tag every file of ours contains. */
   owner: string;

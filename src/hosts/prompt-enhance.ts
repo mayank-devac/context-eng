@@ -13,7 +13,7 @@ export const PROMPT_ENHANCE_HOOK = {
 } as const;
 
 /** What one hook event asks for, decided without I/O. */
-export type EnhancePlan =
+type EnhancePlan =
   | { kind: "skip" }
   | { kind: "usage"; command: string }
   | { kind: "enhance"; draft: string };

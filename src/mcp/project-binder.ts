@@ -1,14 +1,13 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { ROOTS_TIMEOUT_MS } from "../constants/limits.js";
 import { errorMessage } from "../lib/errors.js";
 import type { ScopeChoice } from "../memory/categories.js";
 import { Engine } from "../memory/engine.js";
 import { resolveProjectPath, type Layout } from "../memory/paths.js";
 import { decideAutoBinding, type AutoBindFacts, type AutoBinding, type RootsFact } from "./bind-decision.js";
 
-/** A client that never answers roots/list must not stall the first tool call for long. */
-const ROOTS_TIMEOUT_MS = 2_000;
 const SOURCE_LABEL = { root: "client's MCP root", git: "git top-level" } as const;
 
 export interface BinderOptions {
@@ -22,7 +21,7 @@ export interface BinderOptions {
 /** Auto-binding runs at most once per server. Concurrent first calls share one attempt. */
 type AutoBindState = { kind: "untried" } | { kind: "tried"; attempt: Promise<void> };
 
-export interface BindResult {
+interface BindResult {
   projectPath: string;
   projectKey: string;
   created: boolean;
@@ -49,8 +48,8 @@ export class ProjectBinder {
   }
 
   /**
-   * The engine for one tool call. An explicit `projectPath` always wins. Otherwise, when
-   * the call may read project memory and nothing is bound yet, the server binds its own project once.
+   * The engine for one tool call. An explicit `projectPath` always wins. Otherwise, when the call
+   * may read project memory and nothing is bound yet, the server binds its own project once.
    */
   async engineFor(projectPath: string | undefined, reads: ScopeChoice | undefined): Promise<Engine> {
     if (projectPath !== undefined && projectPath.trim() !== "") {
@@ -64,9 +63,9 @@ export class ProjectBinder {
 
   bind(projectPath: string): BindResult {
     const { engine, created } = this.select(projectPath);
-    const { projectKey } = engine.layout;
+    const { projectPath: boundPath, projectKey } = engine.layout;
     return {
-      projectPath: engine.layout.projectPath,
+      projectPath: boundPath,
       projectKey,
       created,
       maps: { global: engine.globalMapPath, project: engine.projectMapPath },
@@ -132,7 +131,7 @@ async function readRoots(server: Server): Promise<RootsFact> {
 }
 
 /** Like `git rev-parse --show-toplevel`, without a subprocess: `.git` is a folder, or a file in worktrees. */
-export function findGitTopLevel(start: string): string | undefined {
+function findGitTopLevel(start: string): string | undefined {
   let folder = start;
   while (true) {
     if (existsSync(path.join(folder, ".git"))) return folder;

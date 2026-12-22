@@ -1,10 +1,11 @@
+import { KEYWORDS_PER_COLLECTION, LINES_PER_COLLECTION, TOP_KEYWORDS } from "../constants/limits.js";
 import { writeConfigAtomically } from "../lib/fs.js";
 import { toJson } from "../lib/json-config.js";
 import { STAGING, type Category, type Scope, type ScopeOwner } from "./categories.js";
 import type { CategoryRecord, Db } from "./db.js";
 import { keywords, parseLabels } from "./text.js";
 
-export interface MapCollection {
+interface MapCollection {
   name: string;
   category: Category;
   count: number;
@@ -14,7 +15,7 @@ export interface MapCollection {
   lines_ids: string[];
 }
 
-export interface MapStaging {
+interface MapStaging {
   count: number;
   keywords: string[];
   lines: string[];
@@ -34,9 +35,6 @@ export interface MapIndex {
   top_keywords: string[];
 }
 
-const KEYWORDS_PER_COLLECTION = 8;
-const TOP_KEYWORDS = 12;
-const LINES_PER_COLLECTION = 12;
 
 interface MapRow {
   id: string;

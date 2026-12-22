@@ -13,14 +13,14 @@ import { HOST_SPECS, type HostHit, type HostId, type McpLaunch, opencodeConfigFi
 /** An installed node binary plus the installed cli-entry.js file. */
 export interface DurableRuntime { nodePath: string; entryPath: string }
 
-export type HostOutcome =
+type HostOutcome =
   | { id: HostId; status: "not_installed" }
   | { id: HostId; status: "not_selected"; via: string }
   | { id: HostId; status: "failed"; via: string; error: string }
   /** kept: a different entry the user chose to keep; unchanged: ours already; written: init wrote it now. */
   | { id: HostId; status: "kept" | "unchanged" | "written"; via: string; file: string };
 
-export interface HostReport { launch: McpLaunch; hosts: HostOutcome[] }
+interface HostReport { launch: McpLaunch; hosts: HostOutcome[] }
 
 export const NPX_FALLBACK_WARNING =
   "warning: using npx to start context-eng; install it globally (npm i -g context-eng) and rerun init for a stable launch.";
@@ -126,7 +126,7 @@ function codexSection(lines: readonly string[]): { start: number; end: number } 
  * Codex's context-eng server as Codex reads it. Parsing handles every TOML spelling (multi-line
  * arrays, literal strings, \U escapes); writes stay line-based to keep the user's comments.
  */
-export type CodexServerRead =
+type CodexServerRead =
   | { kind: "absent" }
   /** inPlace: init's line-based writer can find the table (not an inline table or dotted keys). */
   /** settings: every key besides command and args (env, startup_timeout_sec, tools, ...). */

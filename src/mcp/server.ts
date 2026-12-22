@@ -4,20 +4,18 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { parseJsonObject } from "../lib/json-config.js";
-import { packageRoot } from "../lib/package-root.js";
 import {
   MAX_CATEGORY_LENGTH,
-  MAX_FILTER_VALUE_LENGTH,
   MAX_FILTER_VALUES,
+  MAX_FILTER_VALUE_LENGTH,
   MAX_HITS,
+  MAX_MEMORY_TOKENS,
   MAX_SEARCH_CATEGORIES,
-  MAX_TOKENS,
   STATEMENT_CHECK_TOKENS,
-  type Category,
-  type Scope,
-  type ScopeChoice,
-} from "../memory/categories.js";
+} from "../constants/limits.js";
+import { parseJsonObject } from "../lib/json-config.js";
+import { packageRoot } from "../lib/package-root.js";
+import type { Category, Scope, ScopeChoice } from "../memory/categories.js";
 import { EngineError, type Engine, type MemoryMapResult, type MemorySelector } from "../memory/engine.js";
 import { renderMemoryContext, retrieveMemories } from "../retrieval/retrieval.js";
 import { requireOneStatement, type StatementCheck } from "../retrieval/statement.js";
@@ -55,7 +53,7 @@ const ConfirmNewCategorySchema = z
   .boolean()
   .optional()
   .describe("Set true only when retrying after NEAR_CATEGORY, to create the new category anyway.");
-const ONE_STATEMENT = `One statement, at most about ${MAX_TOKENS} tokens. Its reason or an example may follow. If two parts could change separately, save two memories. Over ${STATEMENT_CHECK_TOKENS} tokens, a model may check this and refuse with NOT_ONE_STATEMENT.`;
+const ONE_STATEMENT = `One statement, at most about ${MAX_MEMORY_TOKENS} tokens. Its reason or an example may follow. If two parts could change separately, save two memories. Over ${STATEMENT_CHECK_TOKENS} tokens, a model may check this and refuse with NOT_ONE_STATEMENT.`;
 
 /** Names one memory for promote, demote and delete. */
 const TARGET_SHAPE = {
@@ -159,30 +157,30 @@ function packageVersion(): string {
   return manifest.version;
 }
 
-export type ServerOptions = Partial<BinderOptions> & {
+type ServerOptions = Partial<BinderOptions> & {
   /** Whether Jev checks that a long new text is one statement. Default on. */
   statementCheck?: StatementCheck;
 };
 
-/**
- * The evaluator may still be loading: reading the TypeSafe key can wait on the OS keychain (macOS may
- * prompt), so the server answers the handshake first; only memory_search and the check of a long text wait for the key.
- */
 export type Jev = RelevanceEvaluator & StatementJudge;
-type PendingEvaluator = Jev | Promise<Jev>;
 
-export function createServer(initial: Engine, evaluator: PendingEvaluator, options: ServerOptions = {}): McpServer {
+/**
+ * Jev may still be loading: reading the TypeSafe key can wait on the OS keychain (macOS may prompt).
+ * The server answers the handshake first; only memory_search and the check of a long text wait.
+ */
+type PendingJev = Jev | Promise<Jev>;
+
+export function createServer(initial: Engine, jev: PendingJev, options: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "context-eng", version: packageVersion() });
   const binder = new ProjectBinder(initial, server.server, {
     cwd: options.cwd ?? process.cwd(),
     home: options.home ?? os.homedir(),
     log: options.log ?? ((line) => process.stderr.write(`${line}\n`)),
   });
-
   server.server.onclose = () => binder.close();
 
   const checkStatement = (content: string) =>
-    requireOneStatement(content, async () => evaluator, options.statementCheck ?? "on");
+    requireOneStatement(content, async () => jev, options.statementCheck ?? "on");
 
   server.registerTool(
     "memory_search",
@@ -232,7 +230,7 @@ export function createServer(initial: Engine, evaluator: PendingEvaluator, optio
     ({ projectPath, ...input }) =>
       textReply(async () => {
         const engine = await binder.engineFor(projectPath, input.filters?.scope);
-        return renderMemoryContext(await retrieveMemories(engine, input, await evaluator), engine.projectPath);
+        return renderMemoryContext(await retrieveMemories(engine, input, await jev), engine.projectPath);
       }),
   );
 
@@ -359,8 +357,8 @@ export function createServer(initial: Engine, evaluator: PendingEvaluator, optio
   return server;
 }
 
-export async function runStdio(engine: Engine, evaluator: PendingEvaluator, options: ServerOptions = {}): Promise<void> {
-  const server = createServer(engine, evaluator, options);
+export async function runStdio(engine: Engine, jev: PendingJev, options: ServerOptions = {}): Promise<void> {
+  const server = createServer(engine, jev, options);
   await server.connect(new StdioServerTransport());
 
   await new Promise<void>((resolve) => {

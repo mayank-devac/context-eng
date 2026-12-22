@@ -12,11 +12,11 @@ import { HOST_IDS, HOST_SPECS, type HostId, opencodeConfigDir, opencodeConfigFil
 //   - a launch through npx / pnpm dlx, which can run the wrong code
 //   - an absolute path that no longer exists (for example after a Node upgrade)
 
-export type DoctorLevel = "ok" | "warn" | "error";
-export interface DoctorFinding { level: DoctorLevel; file: string; what: string; message: string }
+type DoctorLevel = "ok" | "warn" | "error";
+interface DoctorFinding { level: DoctorLevel; file: string; what: string; message: string }
 type Exists = (file: string) => boolean;
 /** The path functions doctor needs; tests pass path.win32 to check Windows rules on any OS. */
-export type PathApi = Pick<typeof path, "isAbsolute">;
+type PathApi = Pick<typeof path, "isAbsolute">;
 
 const NPX_HINT = "uses npx/pnpm dlx; inside a folder whose package.json is named context-eng that runs the folder's code. " +
   "Install globally (npm i -g context-eng) and rerun context-eng init.";

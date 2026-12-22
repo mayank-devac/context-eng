@@ -1,4 +1,4 @@
-import { MAX_HITS, MAX_READ_TOKENS } from "../../src/memory/categories.js";
+import { MAX_HITS, MAX_READ_TOKENS } from "../../src/constants/limits.js";
 import type { SearchHit, SearchResult } from "../../src/memory/engine.js";
 import { relevanceOutcome } from "../../src/retrieval/retrieval.js";
 import type { RelevanceEvaluator } from "../../src/retrieval/typesafe.js";

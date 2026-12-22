@@ -8,8 +8,8 @@ import { HOST_SPECS } from "./specs.js";
 // OpenCode has no shell prompt hook, so recall, postsession and prompt-reframe are
 // installed as custom commands (markdown templates) the user runs by name.
 
-export type CommandName = "recall" | "postsession" | "prompt-reframe";
-export interface OpencodeCommandOptions extends ScopeOptions { name: CommandName; enabled: boolean; env?: NodeJS.ProcessEnv }
+type CommandName = "recall" | "postsession" | "prompt-reframe";
+interface OpencodeCommandOptions extends ScopeOptions { name: CommandName; enabled: boolean; env?: NodeJS.ProcessEnv }
 
 const OWNERS: Record<CommandName, string> = { recall: RECALL_OWNER, postsession: POSTSESSION_OWNER, "prompt-reframe": PROMPT_REFRAME_OWNER };
 

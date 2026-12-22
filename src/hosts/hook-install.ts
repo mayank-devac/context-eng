@@ -1,4 +1,5 @@
 import path from "node:path";
+import { HOOK_TIMEOUT_SECONDS } from "../constants/limits.js";
 import { PROMPT_ENHANCE_OWNER_FLAG, PROMPT_REFRAME_OWNER, RECALL_OWNER, RECALL_OWNER_FLAG } from "../constants/strings.js";
 import { errorMessage } from "../lib/errors.js";
 import { isFile, readOptional } from "../lib/fs.js";
@@ -7,7 +8,7 @@ import { packageRoot, readPrompt } from "../lib/package-root.js";
 import { resolveProjectPath } from "../memory/paths.js";
 import { installOwnedFiles, type ScopeOptions, scopeBase } from "./owned-files.js";
 import type { HookSkill } from "./prompt-event.js";
-import { HOOK_TIMEOUT_SECONDS, type RecallMode } from "./recall-hook.js";
+import type { RecallMode } from "./recall-hook.js";
 import { HOST_SPECS, type RecallHarness } from "./specs.js";
 
 // Recall and prompt-enhance are each a prompt hook plus a skill in Claude Code and Codex.
@@ -16,7 +17,7 @@ import { HOST_SPECS, type RecallHarness } from "./specs.js";
 export interface HookRuntime { nodePath: string; entryPath: string; loader?: string }
 type HarnessScope = ScopeOptions & { harness: RecallHarness };
 /** `runtime` is a test seam; installs use the running node and entry file. */
-export interface PromptHookInstallOptions extends HarnessScope { enabled: boolean; runtime?: HookRuntime }
+interface PromptHookInstallOptions extends HarnessScope { enabled: boolean; runtime?: HookRuntime }
 export interface RecallInstallOptions extends HarnessScope { mode: RecallMode; local?: boolean; runtime?: HookRuntime }
 type HookEvent = "UserPromptSubmit" | "Stop";
 

@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_JEV_TIMEOUT_MS,
-  TypeSafeError,
-  TypeSafeRelevanceEvaluator,
-} from "../../src/retrieval/typesafe.js";
+import { DEFAULT_JEV_TIMEOUT_MS } from "../../src/constants/limits.js";
+import { TypeSafeError, TypeSafeRelevanceEvaluator } from "../../src/retrieval/typesafe.js";
 import { fakeJev, hit, hits, searchResult } from "./fixtures.js";
 
 describe("TypeSafe relevance evaluator", () => {

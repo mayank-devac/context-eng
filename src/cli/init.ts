@@ -37,7 +37,6 @@ type InitCommand = Extract<Command, { name: "init" }>;
 type InitHooksCommand = Extract<Command, { name: "init-hooks" }>;
 type InitPointersCommand = Extract<Command, { name: "init-pointers" }>;
 
-
 const YES = /^y(?:es)?$/i;
 
 /**
@@ -146,7 +145,7 @@ async function confirmServerReplacement(id: HostId, file: string): Promise<boole
 
 // ── hook wizard (interactive plain init) ────────────────────────────────────
 
-export interface HookWizardAnswers {
+interface HookWizardAnswers {
   recall: RecallMode;
   postsession: boolean;
   promptReframe: boolean;

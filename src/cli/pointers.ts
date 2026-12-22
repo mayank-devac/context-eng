@@ -70,7 +70,7 @@ function withFrontmatter(existing: string | null, block: string): string {
 }
 
 /** Writes the block into `file`, creating its folder. Returns the file. */
-export function writePointerFile(block: string, file: string, frontmatter = false): string {
+function writePointerFile(block: string, file: string, frontmatter = false): string {
   mkdirSync(path.dirname(file), { recursive: true });
   const existing = readOptional(file);
   writeFileSync(file, frontmatter ? withFrontmatter(existing, block) : upsertMarkedBlock(existing, block), "utf8");

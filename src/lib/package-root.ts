@@ -13,7 +13,7 @@ export function packageRoot(): string {
 }
 
 /** Absolute path of a file under system_prompts/. */
-export function promptPath(...parts: string[]): string {
+function promptPath(...parts: string[]): string {
   return path.join(packageRoot(), "system_prompts", ...parts);
 }
 

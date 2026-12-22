@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { MAX_HITS } from "../constants/limits.js";
 import type { RecallMode } from "../hosts/recall-hook.js";
 import {
   HOST_SPECS,
@@ -9,7 +10,7 @@ import {
   type RecallHarness,
   type SetupHost,
 } from "../hosts/specs.js";
-import { MAX_HITS, SCOPE_CHOICES, type ScopeChoice } from "../memory/categories.js";
+import { SCOPE_CHOICES, type ScopeChoice } from "../memory/categories.js";
 
 export const USAGE = `Usage:
   context-eng mcp [--project <path>]

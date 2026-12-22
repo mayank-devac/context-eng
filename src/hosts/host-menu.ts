@@ -3,7 +3,7 @@ import type { HostId } from "./specs.js";
 // The checkbox menu `init` shows to pick hosts: a pure key -> state step, plus a
 // thin raw-mode terminal shell around it.
 
-export interface HarnessChoice { ids: HostId[]; cursor: number; selected: boolean[] }
+interface HarnessChoice { ids: HostId[]; cursor: number; selected: boolean[] }
 type ChoiceStep = { state: "editing" | "done"; choice: HarnessChoice } | { state: "aborted" };
 
 export function initialHarnessChoice(ids: readonly HostId[]): HarnessChoice {

@@ -1,10 +1,8 @@
-import { MAX_JEV_EVALUATE_COUNT } from "../memory/categories.js";
+import { MAX_JEV_EVALUATE_COUNT, RELEVANCE_THRESHOLD } from "../constants/limits.js";
 import type { Engine } from "../memory/engine.js";
 import { budgetHits, round, sortHits, totalTokens, type SearchHit, type SearchInput, type SearchResult } from "../memory/search.js";
 import { TypeSafeError, type RelevanceEvaluator } from "./typesafe.js";
 
-/** Jev keeps a memory only when its score is strictly above this. */
-export const RELEVANCE_THRESHOLD = 0.5;
 export const NOT_RELEVANT_MESSAGE =
   "no matching memory. after work, memory_create if something happened like a decision , preferences , workflow , mistakes , instructions and you need to save it for later.";
 export const TOO_LARGE_TO_EVALUATE_MESSAGE = "Memory is too large to evaluate.";
@@ -16,7 +14,7 @@ export interface RelevantSearchResult extends Omit<SearchResult, "hits"> {
 }
 
 /** How a search was answered. `scores` maps each candidate Jev saw to its raw score. */
-export type RetrievalOutcome =
+type RetrievalOutcome =
   | { kind: "local"; result: SearchResult }
   | Evaluated
   | { kind: "fallback"; reason: string; result: SearchResult };

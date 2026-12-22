@@ -132,7 +132,7 @@ export function opencodeConfigFile(home: string, env?: NodeJS.ProcessEnv): strin
 }
 
 /** `file` is what OpenCode loads; `claudeFallback` says it is ~/.claude/CLAUDE.md because `agentsFile` is absent. */
-export interface OpencodeRulesFile { file: string; agentsFile: string; claudeFallback: boolean }
+interface OpencodeRulesFile { file: string; agentsFile: string; claudeFallback: boolean }
 
 const envFlagSet = (value: string | undefined) => value !== undefined && value !== "" && value !== "0" && value.toLowerCase() !== "false";
 

@@ -1,4 +1,11 @@
 import { existsSync } from "node:fs";
+import {
+  HOOK_JEV_TIMEOUT_MS,
+  HOOK_KEYCHAIN_TIMEOUT_MS,
+  HOOK_RECALL_HITS,
+  MAX_CONTEXT_TOKENS,
+  MIN_AUTOMATIC_WORDS,
+} from "../constants/limits.js";
 import { isDirectory } from "../lib/fs.js";
 import { Engine, type SearchHit } from "../memory/engine.js";
 import { contextHome, layoutFor, resolveProjectPath } from "../memory/paths.js";
@@ -9,15 +16,9 @@ import { afterSkillCommand, parsePromptEvent, readHookInput, skillCommand } from
 import type { RecallHarness } from "./specs.js";
 
 export type RecallMode = "manual" | "automatic" | "off";
-export const HOOK_TIMEOUT_SECONDS = 5;
-const RELEVANCE_TIMEOUT_MS = 1500;
-const KEYCHAIN_TIMEOUT_MS = 500;
-const MIN_AUTOMATIC_WORDS = 2;
-/** Invariant: the context a hook injects stays at or under this many tokens. */
-export const MAX_CONTEXT_TOKENS = 1800;
 const TRUNCATED_SUFFIX = " …[truncated]";
 
-export interface RecallHookOptions {
+interface RecallHookOptions {
   harness: RecallHarness;
   mode: RecallMode;
   projectPath?: string;
@@ -27,7 +28,7 @@ export interface RecallHookOptions {
 }
 
 /** What one hook event asks for, decided without I/O. */
-export type RecallPlan =
+type RecallPlan =
   | { kind: "skip" }
   | { kind: "usage"; command: string }
   | { kind: "recall"; manual: boolean; query: string; cwd: string };
@@ -40,7 +41,7 @@ export interface RecalledMemory {
 }
 
 /** The JSON the host shows the model. Field order is part of the hook's output format. */
-export type RecallContext =
+type RecallContext =
   | { manual: true; status: "usage"; message: string }
   | { manual: boolean; status: "found"; message: ""; memories: RecalledMemory[] }
   | { manual: boolean; status: "empty"; message: string; memories: [] }
@@ -69,11 +70,11 @@ function worthAutomaticRecall(text: string): boolean {
   return text.split(/\s+/).length >= MIN_AUTOMATIC_WORDS;
 }
 
-export function usageContext(command: string): RecallContext {
+function usageContext(command: string): RecallContext {
   return { manual: true, status: "usage", message: `Usage: ${command} <task or topic>. Show this usage and wait.` };
 }
 
-export function errorContext(manual: boolean): RecallContext {
+function errorContext(manual: boolean): RecallContext {
   return {
     manual,
     status: "error",
@@ -169,10 +170,10 @@ async function recallMemories(query: string, projectPath: string, options: Recal
   const engine = new Engine({ home, refreshMaps: false, ...(hasProjectStorage ? { projectPath } : {}) });
   try {
     const evaluator = options.local ? undefined : options.evaluator ?? await loadTypeSafeEvaluator({
-      keychainTimeoutMs: KEYCHAIN_TIMEOUT_MS,
-      jevTimeoutMs: RELEVANCE_TIMEOUT_MS,
+      keychainTimeoutMs: HOOK_KEYCHAIN_TIMEOUT_MS,
+      jevTimeoutMs: HOOK_JEV_TIMEOUT_MS,
     });
-    const input = hasProjectStorage ? { query, limit: 5 } : { query, limit: 5, filters: { scope: "global" as const } };
+    const input = { query, limit: HOOK_RECALL_HITS, filters: { scope: hasProjectStorage ? "both" : "global" } } as const;
     const { result } = await retrieveMemories(engine, input, evaluator);
     const bound = engine.projectPath;
     return result.hits.map((hit: SearchHit) => ({ content: hit.content, category: hit.category, ...memoryProvenance(hit, bound) }));

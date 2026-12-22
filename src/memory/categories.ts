@@ -1,3 +1,4 @@
+import { MAX_CATEGORY_LENGTH, NEAR_CATEGORY_SIMILARITY } from "../constants/limits.js";
 import { editDistance } from "./text.js";
 
 export const CATEGORIES = [
@@ -28,23 +29,6 @@ export type ScopeChoice = (typeof SCOPE_CHOICES)[number];
 export type ScopeOwner = { scope: "global" } | { scope: "project"; projectKey: string; projectPath: string };
 
 export const STAGING = "staging";
-export const MAX_TOKENS = 800;
-/** Above this, Jev must agree that a new text is one statement (when Jev can be asked). */
-export const STATEMENT_CHECK_TOKENS = 250;
-export const MAX_HITS = 50;
-export const MAX_READ_TOKENS = 4000;
-export const MAX_SEARCH_CATEGORIES = 4;
-export const MAX_JEV_CANDIDATES = 30;
-/** Max parallel Jev requests. Candidates after 90 are skipped. */
-export const MAX_JEV_BATCHES = 3;
-/** Invariant 7: Jev sees at most this many candidates per search, in batches of MAX_JEV_CANDIDATES. */
-export const MAX_JEV_EVALUATE_COUNT = MAX_JEV_CANDIDATES * MAX_JEV_BATCHES;
-export const MAX_EXHAUSTIVE_SEARCH_ROWS = 60;
-export const MAX_EXHAUSTIVE_SEARCH_TOKENS = 12_000;
-export const MAX_CATEGORY_LENGTH = 64;
-export const MAX_FILTER_VALUES = 10;
-export const MAX_FILTER_VALUE_LENGTH = 64;
-export const NEAR_CATEGORY_SIMILARITY = 0.8;
 
 export function isCategory(value: unknown): value is Category {
   if (typeof value !== "string") return false;

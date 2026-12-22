@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { MAX_FILTER_VALUES, MAX_FILTER_VALUE_LENGTH, MAX_MEMORY_TOKENS } from "../constants/limits.js";
 import { isDirectory } from "../lib/fs.js";
 import path from "node:path";
 import {
-  AUTO_PROMOTE, MAX_FILTER_VALUE_LENGTH, MAX_FILTER_VALUES, MAX_TOKENS, STAGING, canonicalCategory, displayCategory,
-  isCategory, nearestCategory, type Category, type Scope, type ScopeOwner,
+  AUTO_PROMOTE,
+  STAGING,
+  canonicalCategory,
+  displayCategory,
+  isCategory,
+  nearestCategory,
+  type Category,
+  type Scope,
+  type ScopeOwner,
 } from "./categories.js";
 import {
   categoryRecord, insertRow, listCategories, nowSeconds, openCatalog, openCategoryDb, registerCategory, toMemory,
@@ -35,14 +43,14 @@ export interface CreateInput {
   importance?: number | undefined;
 }
 
-export interface CreateResult {
+interface CreateResult {
   memory: Memory;
   promoted: boolean;
   projectPath?: string;
   projectKey?: string;
 }
 
-export interface CategoryListResult {
+interface CategoryListResult {
   global?: string[];
   project?: { projectPath: string; categories: string[] };
 }
@@ -53,7 +61,7 @@ export interface MemoryMapResult {
 }
 
 /** Fields left undefined keep their value; `subject: null` clears it. */
-export interface EditInput {
+interface EditInput {
   content?: string | undefined;
   category?: Category | undefined;
   confirmNewCategory?: boolean | undefined;
@@ -67,7 +75,7 @@ export interface EditInput {
 /** A memory named by id, by its exact text, or both (then both must name the same memory). */
 export type MemorySelector = string | { id?: string | undefined; line?: string | undefined };
 
-export interface EngineOptions {
+interface EngineOptions {
   /** The engine's project, for its whole life. Without it the engine is unbound: global memory only. */
   projectPath?: string;
   home?: string;
@@ -460,8 +468,8 @@ function normalizeContent(raw: string): string {
   const content = collapseWhitespace(raw ?? "");
   if (content.length === 0) throw new EngineError("EMPTY_CONTENT", "content is empty");
   const tokens = approxTokens(content);
-  if (tokens > MAX_TOKENS) {
-    throw new EngineError("TOO_LONG", `content is ~${tokens} tokens; the limit is ${MAX_TOKENS}. Keep one statement and its reason; save other statements separately.`);
+  if (tokens > MAX_MEMORY_TOKENS) {
+    throw new EngineError("TOO_LONG", `content is ~${tokens} tokens; the limit is ${MAX_MEMORY_TOKENS}. Keep one statement and its reason; save other statements separately.`);
   }
   return content;
 }
