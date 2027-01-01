@@ -23,7 +23,7 @@ jobs:
         # better-sqlite3 and vitest need Node 22 or newer.
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
